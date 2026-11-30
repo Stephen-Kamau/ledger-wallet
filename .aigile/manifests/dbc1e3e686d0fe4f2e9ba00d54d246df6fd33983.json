@@ -70,6 +70,18 @@
       },
       "managed_block_sha256": "a5242708c5cb9c20d54dfcb544ce80875ea79c1156d8de48641c508084e5ec47",
       "managed_block_state": "present"
+    },
+    {
+      "name": "Idle",
+      "entered_at": "2026-11-30T19:51:24Z",
+      "canonical_install": {
+        "mode": "develop",
+        "version": "16.24",
+        "source_commit": "e382ee48e4f081265a10a05510d0b52ef31992f2",
+        "dirty": 2
+      },
+      "managed_block_sha256": "a5242708c5cb9c20d54dfcb544ce80875ea79c1156d8de48641c508084e5ec47",
+      "managed_block_state": "present"
     }
   ],
   "streams": [
