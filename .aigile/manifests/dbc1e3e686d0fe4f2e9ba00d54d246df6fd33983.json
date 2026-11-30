@@ -500,6 +500,32 @@
       "reason": "non-blocking in a toy test vehicle; the reviewer named no action",
       "stage": "build",
       "recorded_at": "2026-11-30T18:46:10Z"
+    },
+    {
+      "finding": "F1",
+      "round": 1,
+      "severity": "Material",
+      "disposition": "act",
+      "scorer": "orchestrator",
+      "evidence": "5796bea275879676c64366151b950ee73898daef",
+      "trigger": null,
+      "backlog": null,
+      "reason": null,
+      "stage": "build",
+      "recorded_at": "2026-11-30T19:44:51Z"
+    },
+    {
+      "finding": "F2",
+      "round": 1,
+      "severity": "Material",
+      "disposition": "act",
+      "scorer": "orchestrator",
+      "evidence": "5796bea275879676c64366151b950ee73898daef",
+      "trigger": null,
+      "backlog": null,
+      "reason": null,
+      "stage": "build",
+      "recorded_at": "2026-11-30T19:44:51Z"
     }
   ]
 }
