@@ -48,11 +48,121 @@
       "managed_block_state": "present"
     }
   ],
-  "streams": [],
+  "streams": [
+    {
+      "name": "A",
+      "status": "done",
+      "builder": "codex_native",
+      "builder_family": "openai",
+      "builder_model": "gpt-6-astra@high",
+      "executor": "architect",
+      "executor_rationale": "Work class: system-design (architect); Escalation: the seam is the one every other stream compiles against, and A also discharges a deferred defect in the adapter.",
+      "work_class": "system-design",
+      "rung": "architect"
+    },
+    {
+      "name": "B",
+      "status": "done",
+      "builder": "codex_native",
+      "builder_family": "openai",
+      "builder_model": "gpt-6.1-terra@medium",
+      "executor": "builder",
+      "executor_rationale": "Work class: implement (builder)",
+      "work_class": "implement",
+      "rung": "builder"
+    },
+    {
+      "name": "C",
+      "status": "done",
+      "builder": "codex_native",
+      "builder_family": "openai",
+      "builder_model": "gpt-6.1-terra@medium",
+      "executor": "builder",
+      "executor_rationale": "Work class: implement (builder)",
+      "work_class": "implement",
+      "rung": "builder"
+    },
+    {
+      "name": "D",
+      "status": "done",
+      "builder": "codex_native",
+      "builder_family": "openai",
+      "builder_model": "gpt-6-luna@medium",
+      "executor": "runner",
+      "executor_rationale": "Work class: diagnose (designer)",
+      "work_class": "diagnose",
+      "rung": "runner"
+    }
+  ],
   "stream_dependency_edges": [],
-  "builder_declarations": [],
-  "builder_terminal_invocations": [],
-  "governance_invocations": [],
+  "builder_declarations": [
+    {
+      "declaration_id": "builder-000001",
+      "sequence": 1,
+      "recorded_at": "2026-11-30T18:05:24Z",
+      "burst_sha": "dbc1e3e686d0fe4f2e9ba00d54d246df6fd33983",
+      "profile_id": "codex-opencode",
+      "profile_digest": "d6e581953d4230e7b0619eb2eba43ad9bd3c71ecaa96690e8504449de4fd0c12",
+      "route_token": "a3a4d5cadcc4034459fbde21eafb44e40da30c5781edf0d66c44b8adef4b7d4b",
+      "route_token_digest": "e21eb6cf477ef995bf3967838231b2c6a91b1270fe9b1b52a21a95c617ab4583",
+      "seat": "builder",
+      "requested_capability": "build",
+      "model_record_id": "codex_native",
+      "family": "openai",
+      "access_method": "codex-cli",
+      "model": "gpt-6.1-terra",
+      "provider_id": "codex",
+      "authority_class": "builder",
+      "executor": "architect"
+    }
+  ],
+  "builder_terminal_invocations": [
+    {
+      "sequence": 2,
+      "recorded_at": "2026-11-30T18:41:53Z",
+      "declaration_id": "builder-000001",
+      "attempt": 1,
+      "outcome": "success",
+      "burst_sha": "dbc1e3e686d0fe4f2e9ba00d54d246df6fd33983",
+      "profile_id": "codex-opencode",
+      "profile_digest": "d6e581953d4230e7b0619eb2eba43ad9bd3c71ecaa96690e8504449de4fd0c12",
+      "route_token": "a3a4d5cadcc4034459fbde21eafb44e40da30c5781edf0d66c44b8adef4b7d4b",
+      "route_token_digest": "e21eb6cf477ef995bf3967838231b2c6a91b1270fe9b1b52a21a95c617ab4583",
+      "seat": "builder",
+      "model_record_id": "codex_native",
+      "family": "openai",
+      "access_method": "codex-cli",
+      "model": "gpt-6.1-terra",
+      "provider_id": "codex",
+      "authority_class": "builder"
+    }
+  ],
+  "governance_invocations": [
+    {
+      "sequence": 3,
+      "recorded_at": "2026-11-30T18:42:11Z",
+      "attempt": 1,
+      "outcome": "success",
+      "required_at_dispatch": true,
+      "burst_sha": "dbc1e3e686d0fe4f2e9ba00d54d246df6fd33983",
+      "profile_id": "codex-opencode",
+      "profile_digest": "d6e581953d4230e7b0619eb2eba43ad9bd3c71ecaa96690e8504449de4fd0c12",
+      "route_token": "f1d4e8a09d20bd655c4558b2a41471455006182e9b5f53d2404f8bf35dc4e0df",
+      "route_token_digest": "0471d57a78406959840a4dce8c8f595164c2b4ca668a46f4ec1dd3137f3b0173",
+      "seat": "reviewer",
+      "model_record_id": "deepseek_flash_go",
+      "family": "deepseek",
+      "access_method": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "provider_id": "opencode-go/deepseek-v4.1-flash",
+      "authority_class": "governance",
+      "stage": "build",
+      "critique_path": "AIGILE_PLAN/current/bursts/a15c56f39dba57f2570ae4a0ec95bf64c2830ac5/build_round_2/reviewer.md",
+      "critique_sha256": "34b069ee806edad7733438e29f58f7ddcbdd9bda4d9dd888f815f70b7d0f5d8f",
+      "critique_bytes": 15838,
+      "family_source": "detected"
+    }
+  ],
   "ship_fallback_authorizations": [],
   "archive_locator": null,
   "archive_receipts": [],
@@ -67,7 +177,33 @@
       "recorded_at": "2026-11-30T14:05:19Z"
     }
   ],
-  "reviews": {},
+  "reviews": {
+    "deepseek": [
+      {
+        "recorded_at": "2026-11-30T18:42:24Z",
+        "stage": "build",
+        "summary": "Delta round by the frozen profile's Reviewer seat, a different family from every builder. REQUEST_CHANGES on two Material findings, both against fixes made an hour earlier. F2: InTx resolved the schema probe BEFORE BeginTx, so a migration landing between the probe and BEGIN IMMEDIATE left a stale hasStatus inside an open write - legacy reader, empty-string status, which core reads as ACTIVE, so a frozen account could be debited. Closed by resolving the probe on the transaction's own connection under the lock: 0005 is an ALTER and needs that lock, so there are two interleavings and no third, and the answer is pinned for the transaction's lifetime. The test drives the real interleave and asserts the transfer has not completed while the lock is held, so a scheduling accident fails rather than passes vacuously. F1: the e2e harness wrote every response to a fixed /tmp path, a symlink target and a collision between concurrent runs; both binary and body now live in one mktemp -d the trap removes. F3-F8 Minor and Observation, dispositioned without code change.",
+        "reviewed_head": "5796bea275879676c64366151b950ee73898daef",
+        "findings_count": 8,
+        "severity_counts": {
+          "critical": 0,
+          "high": 0,
+          "medium": 2,
+          "low": 6
+        },
+        "reviewer_family": "deepseek",
+        "reviewer_model": "deepseek-v4.1-flash",
+        "reviewer_family_source": "resolver",
+        "governance_sequence": 3,
+        "governance_route_token_digest": "0471d57a78406959840a4dce8c8f595164c2b4ca668a46f4ec1dd3137f3b0173",
+        "burst_sha": "dbc1e3e686d0fe4f2e9ba00d54d246df6fd33983",
+        "critique_path": "AIGILE_PLAN/current/bursts/a15c56f39dba57f2570ae4a0ec95bf64c2830ac5/build_round_2/reviewer.md",
+        "critique_sha256": "34b069ee806edad7733438e29f58f7ddcbdd9bda4d9dd888f815f70b7d0f5d8f",
+        "critique_bytes": 15838,
+        "round": 1
+      }
+    ]
+  },
   "contributors": [],
   "diff_stat": null,
   "token_economics": null,
@@ -149,6 +285,131 @@
       "unavailable_cause": null,
       "recorded_at": "2026-11-30T14:20:24Z",
       "dispatch_id": "45d46a69-0bf8-4e54-99f5-90ec6258e512"
+    },
+    {
+      "seat": "Reviewer",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "session_id": "ses_dd26b95cdffeeGZYlep2H7Rwr5",
+      "turn_id": "msg_22d96f476001aPaUWwK15mWAla",
+      "tokens": {
+        "input": 55274,
+        "output": 3637,
+        "cache_read": 135808,
+        "cache_write": 0
+      },
+      "cost": 0.0,
+      "coverage": "observed",
+      "unavailable_cause": null,
+      "recorded_at": "2026-11-30T18:03:43Z",
+      "dispatch_id": "243322dd-41a9-4a27-b92f-eaa2ac11194f"
+    }
+  ],
+  "reviewer_family": "deepseek",
+  "finding_dispositions": [
+    {
+      "finding": "F1",
+      "round": 2,
+      "severity": "Material",
+      "disposition": "act",
+      "scorer": "orchestrator",
+      "evidence": "5796bea275879676c64366151b950ee73898daef",
+      "trigger": null,
+      "backlog": null,
+      "reason": null,
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:42:31Z"
+    },
+    {
+      "finding": "F2",
+      "round": 2,
+      "severity": "Material",
+      "disposition": "act",
+      "scorer": "orchestrator",
+      "evidence": "5796bea275879676c64366151b950ee73898daef",
+      "trigger": null,
+      "backlog": null,
+      "reason": null,
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:42:31Z"
+    },
+    {
+      "finding": "F3",
+      "round": 2,
+      "severity": "Minor",
+      "disposition": "accept",
+      "scorer": "orchestrator",
+      "evidence": null,
+      "trigger": null,
+      "backlog": null,
+      "reason": "non-blocking in a toy test vehicle; the burst's purpose is exercising the multi-user substrate, and the reviewer named no action",
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:42:31Z"
+    },
+    {
+      "finding": "F4",
+      "round": 2,
+      "severity": "Minor",
+      "disposition": "accept",
+      "scorer": "orchestrator",
+      "evidence": null,
+      "trigger": null,
+      "backlog": null,
+      "reason": "non-blocking in a toy test vehicle; the burst's purpose is exercising the multi-user substrate, and the reviewer named no action",
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:42:31Z"
+    },
+    {
+      "finding": "F5",
+      "round": 2,
+      "severity": "Observation",
+      "disposition": "accept",
+      "scorer": "orchestrator",
+      "evidence": null,
+      "trigger": null,
+      "backlog": null,
+      "reason": "non-blocking in a toy test vehicle; the burst's purpose is exercising the multi-user substrate, and the reviewer named no action",
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:42:31Z"
+    },
+    {
+      "finding": "F6",
+      "round": 2,
+      "severity": "Observation",
+      "disposition": "accept",
+      "scorer": "orchestrator",
+      "evidence": null,
+      "trigger": null,
+      "backlog": null,
+      "reason": "non-blocking in a toy test vehicle; the burst's purpose is exercising the multi-user substrate, and the reviewer named no action",
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:42:32Z"
+    },
+    {
+      "finding": "F7",
+      "round": 2,
+      "severity": "Observation",
+      "disposition": "accept",
+      "scorer": "orchestrator",
+      "evidence": null,
+      "trigger": null,
+      "backlog": null,
+      "reason": "non-blocking in a toy test vehicle; the burst's purpose is exercising the multi-user substrate, and the reviewer named no action",
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:42:32Z"
+    },
+    {
+      "finding": "F8",
+      "round": 2,
+      "severity": "Observation",
+      "disposition": "accept",
+      "scorer": "orchestrator",
+      "evidence": null,
+      "trigger": null,
+      "backlog": null,
+      "reason": "non-blocking in a toy test vehicle; the burst's purpose is exercising the multi-user substrate, and the reviewer named no action",
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:42:32Z"
     }
   ]
 }
