@@ -4,7 +4,7 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 
 ## Current state
 
-**Phase:** Piloting
+**Phase:** Promoting
 **Active burst:** freeze-v4
 **Burst base:** dbc1e3e686d0fe4f2e9ba00d54d246df6fd33983
 
@@ -42,7 +42,7 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 <!-- committed under .aigile/manifests/ and remains the record of what was claimed.   -->
 <!-- kofi hit the same thing: a claim's base SHA does not survive a rebase.           -->
 **Plan reference:** AIGILE_PLAN/current/bursts/a15c56f39dba57f2570ae4a0ec95bf64c2830ac5/round_0/plan.md
-**Next action:** Steer: ship freeze-v4
+**Next action:** Promoting: freeze-v4 merged to main at 2b096e2 (PR #6)
 **Last updated:** 2026-11-30
 
 **Carried from the concurrent session's merge.** Burst `reversals` is SHIPPED:
