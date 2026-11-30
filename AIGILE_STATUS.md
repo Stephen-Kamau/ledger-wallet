@@ -4,7 +4,7 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 
 ## Current state
 
-**Phase:** Producing
+**Phase:** Probing
 **Active burst:** freeze-v4
 **Burst base:** dbc1e3e686d0fe4f2e9ba00d54d246df6fd33983
 
@@ -42,7 +42,7 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 <!-- committed under .aigile/manifests/ and remains the record of what was claimed.   -->
 <!-- kofi hit the same thing: a claim's base SHA does not survive a rebase.           -->
 **Plan reference:** AIGILE_PLAN/current/bursts/a15c56f39dba57f2570ae4a0ec95bf64c2830ac5/round_0/plan.md
-**Next action:** Build: streams A-C in operator clones, then D review
+**Next action:** Probe: full suite, live e2e, review discharged
 **Last updated:** 2026-11-30
 
 <!-- Next action is the forward pointer for resume-on-/clear. Every phase  -->

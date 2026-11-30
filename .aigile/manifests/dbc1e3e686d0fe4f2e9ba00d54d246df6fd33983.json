@@ -1,0 +1,154 @@
+{
+  "schema_version": "1.16.0",
+  "aigile_version": "16.24",
+  "canonical_pin": "unpinned",
+  "canonical_install": {
+    "mode": "develop",
+    "version": "16.24",
+    "source_commit": "0b04a3529f479e5e042e5acf3e60166993bdb9cc",
+    "dirty": 0
+  },
+  "managed_block_sha256": "a5242708c5cb9c20d54dfcb544ce80875ea79c1156d8de48641c508084e5ec47",
+  "managed_block_state": "present",
+  "model_config": null,
+  "burst_sha": "dbc1e3e686d0fe4f2e9ba00d54d246df6fd33983",
+  "project_slug": "ledger-wallet",
+  "burst_label": null,
+  "orchestrator": {
+    "name": "Stephen Kamau",
+    "email": "stephen.kamau@prospect33.com"
+  },
+  "status": "in-flight",
+  "started_at": "2026-11-30T10:45:13Z",
+  "finalised_at": null,
+  "primary_usage": null,
+  "phases": [
+    {
+      "name": "Producing",
+      "entered_at": "2026-11-30T10:48:00Z",
+      "canonical_install": {
+        "mode": "develop",
+        "version": "16.24",
+        "source_commit": "0b04a3529f479e5e042e5acf3e60166993bdb9cc",
+        "dirty": 0
+      },
+      "managed_block_sha256": "a5242708c5cb9c20d54dfcb544ce80875ea79c1156d8de48641c508084e5ec47",
+      "managed_block_state": "present"
+    },
+    {
+      "name": "Probing",
+      "entered_at": "2026-11-30T14:03:24Z",
+      "canonical_install": {
+        "mode": "develop",
+        "version": "16.24",
+        "source_commit": "e00304c2e8b0d6a00bcde4c11a66acc578c1a044",
+        "dirty": 0
+      },
+      "managed_block_sha256": "a5242708c5cb9c20d54dfcb544ce80875ea79c1156d8de48641c508084e5ec47",
+      "managed_block_state": "present"
+    }
+  ],
+  "streams": [],
+  "stream_dependency_edges": [],
+  "builder_declarations": [],
+  "builder_terminal_invocations": [],
+  "governance_invocations": [],
+  "ship_fallback_authorizations": [],
+  "archive_locator": null,
+  "archive_receipts": [],
+  "refreezes": [
+    {
+      "sequence": 1,
+      "prior_routing_sha256": "2d26e04bd53e6020fbab7e9c3da13d5995399839c50b18fdb6700da92f2a9d95",
+      "new_routing_sha256": "87a110a9fdbb8d07d753916401ab0eaba013a13bcb5110d01342f8e11da66359",
+      "seat": "reviewer",
+      "record_id": "deepseek_flash_go",
+      "route_token": "f1d4e8a09d20bd655c4558b2a41471455006182e9b5f53d2404f8bf35dc4e0df",
+      "recorded_at": "2026-11-30T14:05:19Z"
+    }
+  ],
+  "reviews": {},
+  "contributors": [],
+  "diff_stat": null,
+  "token_economics": null,
+  "test_economics": null,
+  "seat_routes": [
+    {
+      "after_refreeze": 1,
+      "recorded_at": "2026-11-30T14:05:21Z",
+      "route": {
+        "state": "READY",
+        "route_token": "f1d4e8a09d20bd655c4558b2a41471455006182e9b5f53d2404f8bf35dc4e0df",
+        "burst_sha": "dbc1e3e686d0fe4f2e9ba00d54d246df6fd33983",
+        "seat": "reviewer",
+        "profile_id": "codex-opencode",
+        "model_record_id": "deepseek_flash_go",
+        "family": "deepseek",
+        "access_method": "opencode-go",
+        "model": "deepseek-v4.1-flash",
+        "provider_id": "opencode-go/deepseek-v4.1-flash",
+        "config_sha256": "d6e581953d4230e7b0619eb2eba43ad9bd3c71ecaa96690e8504449de4fd0c12",
+        "routing_sha256": "87a110a9fdbb8d07d753916401ab0eaba013a13bcb5110d01342f8e11da66359",
+        "authority": "governance"
+      }
+    },
+    {
+      "after_refreeze": 1,
+      "recorded_at": "2026-11-30T14:05:21Z",
+      "route": {
+        "state": "READY",
+        "route_token": "695ea99e9b11541be857d6f37209103b8081eb3c28cdaf83c5a3facea92f8dba",
+        "burst_sha": "dbc1e3e686d0fe4f2e9ba00d54d246df6fd33983",
+        "seat": "ship_review",
+        "profile_id": "codex-opencode",
+        "model_record_id": "glm_flash_go",
+        "family": "zhipu",
+        "access_method": "opencode-go",
+        "model": "glm-5.3-flash",
+        "provider_id": "opencode-go/glm-5.3-flash",
+        "config_sha256": "d6e581953d4230e7b0619eb2eba43ad9bd3c71ecaa96690e8504449de4fd0c12",
+        "routing_sha256": "87a110a9fdbb8d07d753916401ab0eaba013a13bcb5110d01342f8e11da66359",
+        "authority": "governance"
+      }
+    },
+    {
+      "after_refreeze": 1,
+      "recorded_at": "2026-11-30T14:05:21Z",
+      "route": {
+        "state": "READY",
+        "route_token": "82dbdc7d5340d540be9d33e2687681a10ee695c404b2dd1ef731b203975057ab",
+        "burst_sha": "dbc1e3e686d0fe4f2e9ba00d54d246df6fd33983",
+        "seat": "second_opinion",
+        "profile_id": "codex-opencode",
+        "model_record_id": "qwen_plus_go",
+        "family": "qwen",
+        "access_method": "opencode-go",
+        "model": "qwen3.7-plus",
+        "provider_id": "opencode-go/qwen3.7-plus",
+        "config_sha256": "d6e581953d4230e7b0619eb2eba43ad9bd3c71ecaa96690e8504449de4fd0c12",
+        "routing_sha256": "87a110a9fdbb8d07d753916401ab0eaba013a13bcb5110d01342f8e11da66359",
+        "authority": "governance"
+      }
+    }
+  ],
+  "seat_usage": [
+    {
+      "seat": "Reviewer",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "session_id": "ses_dd3399e45ffe9MtBIj2lq3rOfP",
+      "turn_id": "msg_22cc89bd7001lHaQ0JaABSU3Jc",
+      "tokens": {
+        "input": 95314,
+        "output": 2218,
+        "cache_read": 288640,
+        "cache_write": 0
+      },
+      "cost": 0.0,
+      "coverage": "observed",
+      "unavailable_cause": null,
+      "recorded_at": "2026-11-30T14:20:24Z",
+      "dispatch_id": "45d46a69-0bf8-4e54-99f5-90ec6258e512"
+    }
+  ]
+}
