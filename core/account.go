@@ -34,8 +34,18 @@ type Account struct {
 	Owner         PrincipalID
 	Currency      Currency
 	AllowNegative bool // true only for designated system/mint accounts
-	CreatedAt     time.Time
+	// Status is the account's lifecycle state. The ZERO VALUE means active, so an
+	// account row written before freeze existed - and any Account built by a caller
+	// that predates this field - behaves exactly as it did. Use Frozen() rather than
+	// comparing this field: enforcement must fail closed on a value core does not
+	// recognise (see AccountStatus.IsFrozen).
+	Status    AccountStatus
+	CreatedAt time.Time
 }
+
+// Frozen reports whether this account refuses money-moving operations. It is the
+// ONLY predicate enforcement should use.
+func (a Account) Frozen() bool { return a.Status.IsFrozen() }
 
 // CreateAccountCmd mints an account for an owner in a currency (R6, R9).
 // AllowNegative is for system/mint provisioning only; the api layer gates who
@@ -45,3 +55,43 @@ type CreateAccountCmd struct {
 	Currency      Currency
 	AllowNegative bool
 }
+
+// AccountStatus is an account's lifecycle state. It is deliberately a string rather
+// than a bool so a later state (closed, dormant) is an added constant, not a schema
+// and contract change.
+//
+// The zero value ("") means AccountActive: freeze is an addition to an existing
+// ledger, and every account that existed before it is active.
+type AccountStatus string
+
+const (
+	// AccountActive is a normal account: every operation is permitted.
+	AccountActive AccountStatus = "active"
+	// AccountFrozen refuses every money-moving operation while leaving every read
+	// path untouched - a frozen account must stay inspectable, or an operator cannot
+	// see why it was frozen.
+	AccountFrozen AccountStatus = "frozen"
+)
+
+// IsFrozen is the enforcement predicate, and it FAILS CLOSED: anything that is not
+// the empty zero value and not AccountActive refuses money. A status core does not
+// recognise - written by a newer build, or corrupted - must not be read as "fine to
+// debit", so the unknown case refuses rather than permits.
+func (s AccountStatus) IsFrozen() bool { return s != "" && s != AccountActive }
+
+// Normalised maps the zero value onto AccountActive and anything core does not
+// recognise onto AccountFrozen, so a WRITE always stores a canonical value. Reads
+// keep the raw stored value on Account.Status so an operator can see what is there.
+func (s AccountStatus) Normalised() AccountStatus {
+	if s.IsFrozen() {
+		return AccountFrozen
+	}
+	return AccountActive
+}
+
+// ErrAccountFrozen - a money-moving operation named a frozen account on either leg
+// -> 409. It lives here rather than in errors.go because it is a property of the
+// account, and because errors.go is outside this stream's claim; the sentinel shape
+// is identical to every other typed domain error (R13), so api maps it with the same
+// errors.Is row.
+var ErrAccountFrozen = &LedgerError{Code: "account_frozen", Message: "account is frozen"}

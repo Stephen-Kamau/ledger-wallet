@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/Stephen-Kamau/ledger-wallet/core"
@@ -18,11 +20,12 @@ const rfc3339 = time.RFC3339Nano
 // so FindTransferByKey + Balance + InsertTransfer are atomic with respect to every
 // other writer.
 func (s *Store) InTx(ctx context.Context, fn func(tx core.Tx) error) error {
+	hasStatus := accountStatusColumn(ctx, s.db)
 	sqlTx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin immediate: %w", err)
 	}
-	if err := fn(&txn{tx: sqlTx, ctx: ctx}); err != nil {
+	if err := fn(guardedTxn{txn: &txn{tx: sqlTx, ctx: ctx}, hasStatus: hasStatus}); err != nil {
 		_ = sqlTx.Rollback()
 		return err
 	}
@@ -34,13 +37,13 @@ func (s *Store) InTx(ctx context.Context, fn func(tx core.Tx) error) error {
 
 // GetAccount reads an account outside a write transaction (read-only path).
 func (s *Store) GetAccount(ctx context.Context, id core.AccountID) (core.Account, error) {
-	return scanAccount(s.db.QueryRowContext(ctx, selectAccount, string(id)))
+	return scanAccount(s.db.QueryRowContext(ctx, selectAccountSQL(accountStatusColumn(ctx, s.db)), string(id)))
 }
 
 // AccountsByOwner returns every account owned by a principal (R20, D-C1), ordered
 // by creation for a stable view.
 func (s *Store) AccountsByOwner(ctx context.Context, owner core.PrincipalID) ([]core.Account, error) {
-	rows, err := s.db.QueryContext(ctx, selectAccountsByOwner, string(owner))
+	rows, err := s.db.QueryContext(ctx, accountsByOwnerSQL(accountStatusColumn(ctx, s.db)), string(owner))
 	if err != nil {
 		return nil, fmt.Errorf("accounts by owner: %w", err)
 	}
@@ -133,10 +136,29 @@ func (s *Store) ListCurrencies(ctx context.Context) ([]core.CurrencyMeta, error)
 // --- shared query helpers -------------------------------------------------------
 
 const (
-	selectAccount = `SELECT id, owner, currency, allow_negative, created_at
+	selectAccount = `SELECT id, owner, currency, allow_negative, status, created_at
 	                 FROM accounts WHERE id = ?`
-	selectAccountsByOwner = `SELECT id, owner, currency, allow_negative, created_at
+	selectAccountsByOwner = `SELECT id, owner, currency, allow_negative, status, created_at
 	                         FROM accounts WHERE owner = ? ORDER BY created_at, id`
+	// The legacy forms are the same SELECT against a schema that predates the freeze
+	// column, with a literal standing in for it so ONE scanner serves both. The
+	// literal is the empty string, which core defines as active - exactly how an
+	// un-migrated ledger should read.
+	selectAccountLegacy = `SELECT id, owner, currency, allow_negative, '' AS status, created_at
+	                       FROM accounts WHERE id = ?`
+	selectAccountsByOwnerLegacy = `SELECT id, owner, currency, allow_negative, '' AS status, created_at
+	                               FROM accounts WHERE owner = ? ORDER BY created_at, id`
+	updateAccountStatus = `UPDATE accounts SET status = ? WHERE id = ?`
+	// The freeze check's read: one column, no timestamp, no allocation beyond the
+	// string. The legacy form keeps the existence check - an unknown account must
+	// still be ErrAccountNotFound - while reporting the zero status, which is active.
+	selectAccountStatus       = `SELECT status FROM accounts WHERE id = ?`
+	selectAccountStatusLegacy = `SELECT '' FROM accounts WHERE id = ?`
+	// countAccountStatusColumn is conclusive only when the accounts table exists:
+	// columns is 0 for a table that is not there yet, which is a DIFFERENT answer
+	// from "the table is there and has no status column".
+	countAccountStatusColumn = `SELECT COUNT(*), COALESCE(SUM(name = 'status'), 0)
+	                            FROM pragma_table_info('accounts')`
 	sumPostings     = `SELECT COALESCE(SUM(amount), 0) FROM postings WHERE account_id = ?`
 	selectStatement = `SELECT id, transfer_id, account_id, amount, currency, seq, created_at
 	                   FROM postings WHERE account_id = ? AND seq > ?
@@ -163,9 +185,13 @@ func scanAccountRows(row rowScanner) (core.Account, error) {
 		id, owner    string
 		currency     string
 		allowNeg     int64
+		status       sql.NullString
 		createdAtStr string
 	)
-	if err := row.Scan(&id, &owner, &currency, &allowNeg, &createdAtStr); err != nil {
+	// status is scanned as nullable even though the column is NOT NULL DEFAULT
+	// 'active': a NULL from a differently-written migration must read as the zero
+	// value, which core defines as active, rather than fail the whole account read.
+	if err := row.Scan(&id, &owner, &currency, &allowNeg, &status, &createdAtStr); err != nil {
 		return core.Account{}, err
 	}
 	ts, err := time.Parse(rfc3339, createdAtStr)
@@ -176,6 +202,12 @@ func scanAccountRows(row rowScanner) (core.Account, error) {
 	a.Owner = core.PrincipalID(owner)
 	a.Currency = core.Currency(currency)
 	a.AllowNegative = allowNeg != 0
+	// The RAW stored value, not a normalised one: an operator inspecting a frozen
+	// account should see what the row actually holds. core.AccountStatus.IsFrozen is
+	// what decides, and it fails closed on a value core does not recognise.
+	if status.Valid {
+		a.Status = core.AccountStatus(status.String)
+	}
 	a.CreatedAt = ts
 	return a, nil
 }
@@ -216,4 +248,165 @@ func balance(ctx context.Context, q querier, id core.AccountID) (core.Amount, er
 		return 0, fmt.Errorf("balance sum: %w", err)
 	}
 	return core.Amount(sum), nil
+}
+
+// --- account status: the freeze column ------------------------------------------
+
+// accountStatusKnown caches the per-*sql.DB answer to "does accounts carry the
+// status column?", so the check costs one map read per account query rather than a
+// PRAGMA round trip on the hot read path.
+//
+// The adapter does NOT create the column. migrations/ is the single schema source
+// for the running server, and the adapter's embeddedSchema is the standalone one for
+// its own tests; both are outside this stream's claim. An ALTER issued from here was
+// tried and is the wrong answer: it makes an adapter-touched database diverge from a
+// freshly migrated one, which tests/migrations_test.go TestR16_BootstrapParity
+// detects immediately. Detect, never create.
+var accountStatusKnown sync.Map // *sql.DB -> bool
+
+// accountStatusColumn reports whether accounts carries the status column.
+//
+// Only a CONCLUSIVE answer is cached: if the accounts table does not exist yet - the
+// server opens the database with OpenRaw and migrates it afterwards - the question
+// has no answer, so nothing is remembered and the next call asks again. A cached
+// "absent" from that window would outlive the migration that fixes it.
+func accountStatusColumn(ctx context.Context, db *sql.DB) bool {
+	if v, ok := accountStatusKnown.Load(db); ok {
+		return v.(bool)
+	}
+	var columns, statusColumns int
+	if err := db.QueryRowContext(ctx, countAccountStatusColumn).Scan(&columns, &statusColumns); err != nil {
+		return false
+	}
+	if columns == 0 {
+		return false // no accounts table yet: not an answer, so not cached
+	}
+	present := statusColumns > 0
+	accountStatusKnown.Store(db, present)
+	return present
+}
+
+// selectAccountSQL picks the account read for the schema actually in front of us.
+func selectAccountSQL(hasStatus bool) string {
+	if hasStatus {
+		return selectAccount
+	}
+	return selectAccountLegacy
+}
+
+// accountsByOwnerSQL is selectAccountSQL's sibling for the owner listing.
+func accountsByOwnerSQL(hasStatus bool) string {
+	if hasStatus {
+		return selectAccountsByOwner
+	}
+	return selectAccountsByOwnerLegacy
+}
+
+// guardedTxn is the adapter's transactional surface: *txn plus the two things this
+// stream adds at the storage layer. It is what InTx hands every closure, so neither
+// addition can be bypassed by a caller that gets a Tx some other way.
+type guardedTxn struct {
+	*txn
+	// hasStatus is resolved once per transaction, outside it, from the schema the
+	// database actually carries.
+	hasStatus bool
+}
+
+// GetAccount overrides the embedded read for the ONE case the embedded form cannot
+// serve: a schema that predates the status column, where selecting it would fail.
+// On a migrated database this override and the embedded method issue the same query.
+func (g guardedTxn) GetAccount(id core.AccountID) (core.Account, error) {
+	if g.hasStatus {
+		return g.txn.GetAccount(id)
+	}
+	return scanAccount(g.tx.QueryRowContext(g.ctx, selectAccountLegacy, string(id)))
+}
+
+// SetAccountStatus writes an account's status under the held write lock, satisfying
+// core.AccountStatusWriter. It normalises before writing so the column only ever
+// holds a value core recognises, and it is idempotent by construction: writing the
+// status a row already carries is a no-op UPDATE.
+func (g guardedTxn) SetAccountStatus(id core.AccountID, status core.AccountStatus) error {
+	if !g.hasStatus {
+		// The schema cannot hold a status, so there is nothing to write and a
+		// success here would report an account as frozen that every money path
+		// still treats as active. Refuse; core turns this into ErrFreezeUnsupported
+		// for the caller.
+		return core.ErrFreezeUnsupported
+	}
+	res, err := g.tx.ExecContext(g.ctx, updateAccountStatus, string(status.Normalised()), string(id))
+	if err != nil {
+		return fmt.Errorf("set account status: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("set account status rows: %w", err)
+	}
+	if n == 0 {
+		// No row matched: the account does not exist. The engine checks this first,
+		// so reaching here means the row vanished under the write lock, which cannot
+		// happen - but reporting it as a successful freeze would be the worst
+		// available answer.
+		return core.ErrAccountNotFound
+	}
+	return nil
+}
+
+// AccountStatus reads just the status column under the held write lock, satisfying
+// core.AccountStatusReader - the cheap read the freeze check makes once per leg.
+func (g guardedTxn) AccountStatus(id core.AccountID) (core.AccountStatus, error) {
+	query := selectAccountStatusLegacy
+	if g.hasStatus {
+		query = selectAccountStatus
+	}
+	var status string
+	err := g.tx.QueryRowContext(g.ctx, query, string(id)).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", core.ErrAccountNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("account status: %w", err)
+	}
+	return core.AccountStatus(status), nil
+}
+
+// InsertTransfer is the C-3 replay backstop (deferred at build-v1). The engine's own
+// FindTransferByKey replay is the normal path, and BEGIN IMMEDIATE makes it atomic
+// with this insert, so the UNIQUE (owner, idempotency_key) constraint firing means
+// the lookup and the constraint disagreed. The constraint is the authority, and this
+// is the layer that owns it: read the row it protected and hand it back as a replay,
+// so the retry returns the ORIGINAL transfer instead of a 500.
+//
+// Nothing is posted twice. The transfer INSERT is the statement that failed, and the
+// postings loop is inside the call that returned the error, so not one posting row
+// was reached; SQLite's default ON CONFLICT ABORT rolls back that single statement
+// and leaves the enclosing transaction usable for the read below.
+func (g guardedTxn) InsertTransfer(tr core.Transfer) error {
+	err := g.txn.InsertTransfer(tr)
+	if err == nil || !isIdempotencyViolation(err) {
+		return err
+	}
+	existing, ok, ferr := g.txn.FindTransferByKey(tr.Owner, tr.IdempotencyKey)
+	if ferr != nil {
+		return ferr
+	}
+	if !ok {
+		// The constraint fired but the row is not there to read. That is a violation
+		// this backstop cannot explain, so it surfaces the original error rather than
+		// inventing a replay.
+		return err
+	}
+	return &core.ReplayedTransferError{Existing: existing}
+}
+
+// isIdempotencyViolation matches ONLY the (owner, idempotency_key) UNIQUE violation
+// on transfers. It is deliberately narrow: a transfers primary-key collision, a
+// postings seq collision or a foreign-key failure are all different defects and must
+// keep surfacing as errors, not be laundered into a replay. The driver reports the
+// violated index by column list, and the error arrives wrapped by the insert, so the
+// match is on the message rather than on a sentinel.
+func isIdempotencyViolation(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "UNIQUE constraint failed") &&
+		strings.Contains(msg, "transfers.idempotency_key")
 }
