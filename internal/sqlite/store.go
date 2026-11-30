@@ -20,16 +20,36 @@ const rfc3339 = time.RFC3339Nano
 // so FindTransferByKey + Balance + InsertTransfer are atomic with respect to every
 // other writer.
 func (s *Store) InTx(ctx context.Context, fn func(tx core.Tx) error) error {
-	// Resolved BEFORE the transaction opens, and a failure to resolve it stops the
-	// transaction happening at all: the freeze check inside depends on this answer,
-	// so a transaction begun without it is a transaction whose guard is guessing.
-	hasStatus, err := accountStatusColumn(ctx, s.db)
-	if err != nil {
-		return err
-	}
 	sqlTx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin immediate: %w", err)
+	}
+	// Resolved UNDER the write lock, from the transaction's own connection - not
+	// before BeginTx, which is where it used to be.
+	//
+	// The ordering is the whole guarantee. A probe outside the transaction answers a
+	// question about a schema the transaction has not yet locked: between the answer
+	// and BEGIN IMMEDIATE another process can commit migration 0005, and the
+	// transaction then runs its freeze check through the legacy reader, whose literal
+	// empty-string status core defines as ACTIVE. A frozen account is debited, and no
+	// amount of re-probing on the NEXT call closes it, because the stale answer
+	// governs a decision made inside THIS one.
+	//
+	// Resolving it after BEGIN IMMEDIATE leaves no such interval. 0005 is an ALTER,
+	// so it needs the write lock this transaction already holds; a migration either
+	// committed before our BEGIN - in which case the probe sees it - or it is blocked
+	// until our COMMIT, in which case the database carried no status column at any
+	// instant of our transaction and the legacy reader is correct for the whole of it.
+	// There is no third interleaving. The answer is not merely fresh, it is pinned
+	// for the transaction's lifetime by the same lock that makes the transfer atomic.
+	//
+	// A failure to resolve it still stops the transaction: the freeze check depends on
+	// this answer, so a transaction begun without it is a transaction whose guard is
+	// guessing.
+	hasStatus, err := accountStatusColumn(ctx, s.db, sqlTx)
+	if err != nil {
+		_ = sqlTx.Rollback()
+		return err
 	}
 	if err := fn(guardedTxn{txn: &txn{tx: sqlTx, ctx: ctx}, hasStatus: hasStatus}); err != nil {
 		_ = sqlTx.Rollback()
@@ -41,37 +61,46 @@ func (s *Store) InTx(ctx context.Context, fn func(tx core.Tx) error) error {
 	return nil
 }
 
-// GetAccount reads an account outside a write transaction (read-only path).
+// GetAccount reads an account outside a write transaction (read-only path). The
+// schema answer and the row come from the same snapshot (see readWithSchema), so the
+// reader selected is the reader the row was read with.
 func (s *Store) GetAccount(ctx context.Context, id core.AccountID) (core.Account, error) {
-	hasStatus, err := accountStatusColumn(ctx, s.db)
+	var out core.Account
+	err := s.readWithSchema(ctx, func(q schemaQuerier, hasStatus bool) error {
+		a, serr := scanAccount(q.QueryRowContext(ctx, selectAccountSQL(hasStatus), string(id)))
+		out = a
+		return serr
+	})
 	if err != nil {
 		return core.Account{}, err
 	}
-	return scanAccount(s.db.QueryRowContext(ctx, selectAccountSQL(hasStatus), string(id)))
+	return out, nil
 }
 
 // AccountsByOwner returns every account owned by a principal (R20, D-C1), ordered
 // by creation for a stable view.
 func (s *Store) AccountsByOwner(ctx context.Context, owner core.PrincipalID) ([]core.Account, error) {
-	hasStatus, serr := accountStatusColumn(ctx, s.db)
-	if serr != nil {
-		return nil, serr
-	}
-	rows, err := s.db.QueryContext(ctx, accountsByOwnerSQL(hasStatus), string(owner))
-	if err != nil {
-		return nil, fmt.Errorf("accounts by owner: %w", err)
-	}
-	defer rows.Close()
-
 	var out []core.Account
-	for rows.Next() {
-		a, serr := scanAccountRows(rows)
-		if serr != nil {
-			return nil, serr
+	err := s.readWithSchema(ctx, func(q schemaQuerier, hasStatus bool) error {
+		rows, qerr := q.QueryContext(ctx, accountsByOwnerSQL(hasStatus), string(owner))
+		if qerr != nil {
+			return fmt.Errorf("accounts by owner: %w", qerr)
 		}
-		out = append(out, a)
+		defer rows.Close()
+
+		for rows.Next() {
+			a, serr := scanAccountRows(rows)
+			if serr != nil {
+				return serr
+			}
+			out = append(out, a)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // Balance returns the derived balance (sum of postings) for an account (R10). It
@@ -303,12 +332,16 @@ var accountStatusPresent sync.Map // *sql.DB -> struct{}
 //     later", not "no such column"). An error is returned and every caller aborts.
 //     Selecting the legacy reader here would report a frozen account as active on the
 //     strength of a query that did not run.
-func accountStatusColumn(ctx context.Context, db *sql.DB) (bool, error) {
+// The probe runs against q, which is the caller's own transaction wherever one is
+// open, so the answer belongs to the same lock or snapshot as the queries it selects.
+// db is the cache key only - presence is a property of the database, not of the
+// handle, and caching it against the pool outlives any one transaction.
+func accountStatusColumn(ctx context.Context, db *sql.DB, q schemaQuerier) (bool, error) {
 	if _, ok := accountStatusPresent.Load(db); ok {
 		return true, nil
 	}
 	var columns, statusColumns int
-	if err := db.QueryRowContext(ctx, countAccountStatusColumn).Scan(&columns, &statusColumns); err != nil {
+	if err := q.QueryRowContext(ctx, countAccountStatusColumn).Scan(&columns, &statusColumns); err != nil {
 		return false, fmt.Errorf("account status column probe: %w", err)
 	}
 	if columns == 0 {
@@ -319,6 +352,46 @@ func accountStatusColumn(ctx context.Context, db *sql.DB) (bool, error) {
 	}
 	accountStatusPresent.Store(db, struct{}{})
 	return true, nil
+}
+
+// schemaQuerier is the read surface the schema probe and the account reads share.
+// Both *sql.DB and *sql.Tx satisfy it, which is what lets ONE probe serve the
+// pooled read path and the transaction that must probe under its own lock.
+type schemaQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// readWithSchema runs a read whose SQL depends on the schema answer, with the answer
+// and the read taken from the SAME view of the database.
+//
+// The same TOCTOU that InTx closes under the write lock exists on the read path in a
+// milder form: probe, migration commits, read - and the legacy reader reports a now
+// frozen account as active. A read is entitled to be point-in-time, but it is not
+// entitled to report a state that held at NO point in time, which a probe from one
+// instant and a row from another can do.
+//
+// The common case costs nothing. accounts.status is monotonic, so a handle that has
+// SEEN the column goes straight to the pool with no transaction at all - which is
+// every migrated database after its first account query. Only a handle still being
+// told "no status column" pays for a snapshot, and that is the pre-0005 window this
+// whole mechanism exists to survive.
+func (s *Store) readWithSchema(ctx context.Context, fn func(q schemaQuerier, hasStatus bool) error) error {
+	if _, ok := accountStatusPresent.Load(s.db); ok {
+		return fn(s.db, true)
+	}
+	// A deferred (read-only) transaction: it takes no write lock, so it never blocks
+	// a writer or a migration, and in WAL it pins one snapshot for its lifetime.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("begin schema snapshot: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }() // read-only: nothing to commit
+	hasStatus, err := accountStatusColumn(ctx, s.db, tx)
+	if err != nil {
+		return err
+	}
+	return fn(tx, hasStatus)
 }
 
 // errAccountsTableMissing is the UNKNOWN answer for a database whose accounts table

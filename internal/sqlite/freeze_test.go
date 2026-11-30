@@ -364,3 +364,105 @@ func TestAdapter_UnreadableSchemaRefusesRatherThanAssumingLegacy(t *testing.T) {
 		t.Fatalf("the refused transfer wrote %d extra postings", postings-1)
 	}
 }
+
+// TestAdapter_MigrationLandingBetweenProbeAndWriteLockCannotStaleTheGuard drives the
+// interleaving itself, which is what separates it from
+// TestAdapter_StaleLegacyAnswerDoesNotSurviveTheMigration above. That test applies
+// 0005 between two completed calls and proves the NEXT call re-probes. This one
+// applies 0005 while a transfer is already inside InTx, in the interval between the
+// schema probe and the acquisition of the write lock - the window a per-call re-probe
+// does not reach, because the probe is the thing that goes stale.
+//
+// The interleave is forced by the write lock rather than by timing. Another
+// connection opens BEGIN IMMEDIATE, applies 0005 and freezes the account, and holds
+// the lock uncommitted. The transfer's pre-transaction reads see the pre-0005 schema
+// (the ALTER is not committed) and pass, exactly as they would in a real migration
+// window. Its InTx then cannot proceed past BEGIN IMMEDIATE until the migration
+// commits - and the test ASSERTS it has not proceeded, so a scheduling accident that
+// let the transfer finish first fails the test rather than passing it vacuously.
+//
+// With the probe before BeginTx, the transfer resumes holding hasStatus=false, reads
+// the frozen account through the legacy reader's '' AS status, and debits it.
+func TestAdapter_MigrationLandingBetweenProbeAndWriteLockCannotStaleTheGuard(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "interleave.db")
+	store, err := sqlite.Open(ctx, path) // pre-0005: Open's embedded schema has no status column
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	l := core.New(store)
+	sys := freezeAccount(t, l, "sys", true)
+	a := freezeAccount(t, l, "alice", false)
+	b := freezeAccount(t, l, "alice", false)
+	if _, err := l.Transfer(ctx, core.TransferCmd{
+		Authorizer: "sys", From: sys.ID, To: a.ID,
+		Amount: 500, Currency: "USD", IdempotencyKey: "fund",
+	}); err != nil {
+		t.Fatalf("fund on the pre-0005 schema: %v", err)
+	}
+
+	// The migrating process: a separate handle, holding the write lock, with 0005
+	// applied and the account frozen but NOT yet committed.
+	migrator, err := sqlite.OpenRaw(ctx, path)
+	if err != nil {
+		t.Fatalf("open the migrator handle: %v", err)
+	}
+	t.Cleanup(func() { _ = migrator.Close() })
+	migTx, err := migrator.DB().BeginTx(ctx, nil) // BEGIN IMMEDIATE via _txlock
+	if err != nil {
+		t.Fatalf("begin the migration: %v", err)
+	}
+	if _, err := migTx.ExecContext(ctx, addStatusColumn); err != nil {
+		t.Fatalf("apply the 0005 column: %v", err)
+	}
+	if _, err := migTx.ExecContext(ctx,
+		`UPDATE accounts SET status = 'frozen' WHERE id = ?`, string(a.ID)); err != nil {
+		t.Fatalf("freeze inside the migration: %v", err)
+	}
+
+	// The transfer runs into that window. Its pre-transaction reads see the
+	// uncommitted migration's absence and pass; its InTx blocks on the write lock.
+	type outcome struct{ err error }
+	finished := make(chan outcome, 1)
+	go func() {
+		_, terr := l.Transfer(ctx, core.TransferCmd{
+			Authorizer: "alice", From: a.ID, To: b.ID,
+			Amount: 10, Currency: "USD", IdempotencyKey: "during-migration",
+		})
+		finished <- outcome{terr}
+	}()
+
+	// Not a sleep for timing's sake: the transfer CANNOT complete while the write
+	// lock is held, so completing here means it never entered the window and the
+	// test would be proving nothing. Fail rather than continue.
+	select {
+	case got := <-finished:
+		t.Fatalf("the transfer completed while the migration held the write lock (%v); the interleave never happened", got.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	// 0005 lands. Everything the blocked transaction decides from here on must be
+	// decided against THIS schema.
+	if err := migTx.Commit(); err != nil {
+		t.Fatalf("commit the migration: %v", err)
+	}
+
+	select {
+	case got := <-finished:
+		if !errors.Is(got.err, core.ErrAccountFrozen) {
+			t.Fatalf("a frozen account was debited by a transaction that resolved the schema before taking the write lock: want ErrAccountFrozen, got %v", got.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the transfer never resumed after the migration committed")
+	}
+
+	var postings int
+	if err := store.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM postings WHERE account_id = ?`, string(a.ID)).Scan(&postings); err != nil {
+		t.Fatalf("count postings: %v", err)
+	}
+	if postings != 1 { // the funding credit, nothing else
+		t.Fatalf("the refused transfer wrote %d extra postings", postings-1)
+	}
+}
