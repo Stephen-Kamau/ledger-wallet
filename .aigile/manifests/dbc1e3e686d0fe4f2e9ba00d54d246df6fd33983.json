@@ -46,6 +46,18 @@
       },
       "managed_block_sha256": "a5242708c5cb9c20d54dfcb544ce80875ea79c1156d8de48641c508084e5ec47",
       "managed_block_state": "present"
+    },
+    {
+      "name": "Piloting",
+      "entered_at": "2026-11-30T18:46:18Z",
+      "canonical_install": {
+        "mode": "develop",
+        "version": "16.24",
+        "source_commit": "0f1b2ab6ec30b1e24b87406d835b8955c59e3c0a",
+        "dirty": 3
+      },
+      "managed_block_sha256": "a5242708c5cb9c20d54dfcb544ce80875ea79c1156d8de48641c508084e5ec47",
+      "managed_block_state": "present"
     }
   ],
   "streams": [
@@ -410,6 +422,84 @@
       "reason": "non-blocking in a toy test vehicle; the burst's purpose is exercising the multi-user substrate, and the reviewer named no action",
       "stage": "build",
       "recorded_at": "2026-11-30T18:42:32Z"
+    },
+    {
+      "finding": "F7",
+      "round": 1,
+      "severity": "Observation",
+      "disposition": "accept",
+      "scorer": "orchestrator",
+      "evidence": null,
+      "trigger": null,
+      "backlog": null,
+      "reason": "non-blocking in a toy test vehicle; the reviewer named no action",
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:45:37Z"
+    },
+    {
+      "finding": "F8",
+      "round": 1,
+      "severity": "Observation",
+      "disposition": "accept",
+      "scorer": "orchestrator",
+      "evidence": null,
+      "trigger": null,
+      "backlog": null,
+      "reason": "non-blocking in a toy test vehicle; the reviewer named no action",
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:45:37Z"
+    },
+    {
+      "finding": "F3",
+      "round": 1,
+      "severity": "Minor",
+      "disposition": "accept",
+      "scorer": "orchestrator",
+      "evidence": null,
+      "trigger": null,
+      "backlog": null,
+      "reason": "non-blocking in a toy test vehicle; the reviewer named no action",
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:46:09Z"
+    },
+    {
+      "finding": "F4",
+      "round": 1,
+      "severity": "Minor",
+      "disposition": "accept",
+      "scorer": "orchestrator",
+      "evidence": null,
+      "trigger": null,
+      "backlog": null,
+      "reason": "non-blocking in a toy test vehicle; the reviewer named no action",
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:46:10Z"
+    },
+    {
+      "finding": "F5",
+      "round": 1,
+      "severity": "Observation",
+      "disposition": "accept",
+      "scorer": "orchestrator",
+      "evidence": null,
+      "trigger": null,
+      "backlog": null,
+      "reason": "non-blocking in a toy test vehicle; the reviewer named no action",
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:46:10Z"
+    },
+    {
+      "finding": "F6",
+      "round": 1,
+      "severity": "Observation",
+      "disposition": "accept",
+      "scorer": "orchestrator",
+      "evidence": null,
+      "trigger": null,
+      "backlog": null,
+      "reason": "non-blocking in a toy test vehicle; the reviewer named no action",
+      "stage": "build",
+      "recorded_at": "2026-11-30T18:46:10Z"
     }
   ]
 }

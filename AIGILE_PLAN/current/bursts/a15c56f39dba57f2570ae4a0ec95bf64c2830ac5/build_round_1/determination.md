@@ -31,6 +31,16 @@ missed entirely, in code he had already read.**
 | G1 | Critical | **act** | `accountStatusColumn` returned `false` on a probe error and cached `false` on a genuine absence; either took the legacy reader, which supplies `'' AS status`, which `IsFrozen()` reads as ACTIVE. A frozen account could be debited - by a transient probe error, or indefinitely by a process that cached the pre-0005 answer. Now three answers: present caches, conclusively absent never caches, unknown aborts before `BeginTx`. |
 | G2 | Material | **act** | The C-3 backstop returned `ReplayedTransferError` as a successful replay for ANY `(owner, idempotency_key)` violation, so a key reused with different parameters got a 200 carrying a different transfer instead of a 409. R4 violation. `replayOutcome` is now the single rule both paths use. |
 | G3 | Low | **act** | `mktemp -u` in the e2e harness reserves a name and deletes it, a predictable-path race, and the binary leaked - ten had accumulated in `/tmp`. Fixed with the trap. |
+| F3 | Minor | **accept** | Non-blocking; the reviewer named no action. |
+| F4 | Minor | **accept** | As F3. |
+| F5 | Observation | **accept** | As F3. |
+| F6 | Observation | **accept** | As F3. |
+| F7 | Observation | **accept** | Raised by the independent seat in the same pass; non-blocking in a toy test vehicle whose purpose is exercising the multi-user substrate, and the reviewer named no action. |
+| F8 | Observation | **accept** | As F7. |
+
+**On F7 and F8 appearing here.** Both were dispositioned against round 2 first, which was
+wrong: they were raised in the round the gate binds them to, and a disposition recorded
+against the wrong round leaves the right one incomplete. The gate caught it by name.
 
 ## What this round says about the burst
 
