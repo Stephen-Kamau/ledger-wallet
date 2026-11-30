@@ -4,9 +4,9 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 
 ## Current state
 
-**Phase:** Planning
-**Active burst:** None
-**Burst base:** None
+**Phase:** Producing
+**Active burst:** freeze-v4
+**Burst base:** dbc1e3e686d0fe4f2e9ba00d54d246df6fd33983
 
 <!-- WHY THIS CLONE'S PAIR NAMES ONLY amara (AGV-328/329).                           -->
 <!-- AIGILE_PLAN/current/bursts/ holds FOUR stores, one per operator clone, because   -->
@@ -41,9 +41,9 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 <!-- 911c6a7 is no longer reachable from HEAD. The signed manifest for it is          -->
 <!-- committed under .aigile/manifests/ and remains the record of what was claimed.   -->
 <!-- kofi hit the same thing: a claim's base SHA does not survive a rebase.           -->
-**Plan reference:** None
-**Next action:** Planning in progress: freeze-v4
-**Last updated:** [YYYY-MM-DD]
+**Plan reference:** AIGILE_PLAN/current/bursts/a15c56f39dba57f2570ae4a0ec95bf64c2830ac5/round_0/plan.md
+**Next action:** Build: streams A-C in operator clones, then D review
+**Last updated:** 2026-11-30
 
 <!-- Next action is the forward pointer for resume-on-/clear. Every phase  -->
 <!-- transition updates it. A new session reads this field via             -->
@@ -86,6 +86,8 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 <!--   amara  a1bd5f528ac875670d574084d0c7c8ecc5500b51  planning started 12:41:13Z    -->
 **Planning started:** 2026-11-30T10:45:13Z
 ## Active streams
+
+**Stream C files:** `api/errors.go` - mid-burst addition. The plan's Stream C scope missed the file holding `coreErrorMap`, and the 409 mapping it asks for cannot be written anywhere else. Dakari reported it rather than writing outside his claim, and the coordinator assigned it to Stream C: it is API error mapping, which is what Stream C owns.
 
 None.
 
