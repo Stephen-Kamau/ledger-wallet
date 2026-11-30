@@ -5,10 +5,15 @@
 set -uo pipefail
 ROOT="$1"; DB="$2"; PORT="$3"
 cd "$ROOT" || exit 1
-BIN="$(mktemp -u /tmp/ledgerd-XXXXXX)"; go build -o "$BIN" ./cmd/ledgerd || exit 1
+# mktemp WITHOUT -u: -u only reserves a name and deletes it, so anything could take
+# the path between the reserve and the build (reviewer F3). The file is created here
+# and removed by the trap, along with the database the run writes.
+BIN="$(mktemp /tmp/ledgerd-XXXXXX)" || exit 1
+trap 'rm -f "$BIN" "$DB"' EXIT
+go build -o "$BIN" ./cmd/ledgerd || exit 1
 "$BIN" -db "$DB" -addr "127.0.0.1:$PORT" -admins=bank &
 SRV=$!
-trap 'kill $SRV 2>/dev/null' EXIT
+trap 'kill $SRV 2>/dev/null; rm -f "$BIN" "$DB"' EXIT
 for i in $(seq 1 50); do
   curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break
   sleep 0.2
