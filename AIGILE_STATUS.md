@@ -4,7 +4,7 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 
 ## Current state
 
-**Phase:** Idle
+**Phase:** Planning
 **Active burst:** None
 **Burst base:** None
 
@@ -42,7 +42,7 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 <!-- committed under .aigile/manifests/ and remains the record of what was claimed.   -->
 <!-- kofi hit the same thing: a claim's base SHA does not survive a rebase.           -->
 **Plan reference:** None
-**Next action:** Burst complete - reversals closed across all four streams; dev->main promotion outstanding and is the Orchestrator's call
+**Next action:** Planning in progress: freeze-v4
 **Last updated:** [YYYY-MM-DD]
 
 <!-- Next action is the forward pointer for resume-on-/clear. Every phase  -->
@@ -74,7 +74,7 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 <!-- when an in-session rescue thread may already exist. See AIGILE_RULES  -->
 <!-- ### Codex invocation for the full rule.                               -->
 
-**Burst id:** a1bd5f528ac875670d574084d0c7c8ecc5500b51
+**Burst id:** a15c56f39dba57f2570ae4a0ec95bf64c2830ac5
 
 <!-- Concurrent operators in burst `reversals`. STATUS carries ONE active burst id,   -->
 <!-- so this pointer is necessarily last-writer; the superseded ids are recorded here -->
@@ -84,6 +84,7 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 <!--   kofi   58487fc04e63b14d4067564b4902dad8da2d0238  planning started 12:46:55Z    -->
 <!--   dakari f565fc1d330f0ff8a3324a7dfa11f370f4ead547  planning started 12:46:05Z    -->
 <!--   amara  a1bd5f528ac875670d574084d0c7c8ecc5500b51  planning started 12:41:13Z    -->
+**Planning started:** 2026-11-30T10:45:13Z
 ## Active streams
 
 None.
