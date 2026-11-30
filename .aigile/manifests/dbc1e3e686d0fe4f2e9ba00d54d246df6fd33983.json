@@ -192,7 +192,13 @@
     "path": "AIGILE_PLAN/closed/2026-11-30-freeze-v4-dbc1e3e",
     "recorded_at": "2026-11-30T19:51:02Z"
   },
-  "archive_receipts": [],
+  "archive_receipts": [
+    {
+      "archive_commit": "b96690380c2e5778d3135aa69eb26207128ef505",
+      "archive_path": "AIGILE_PLAN/closed/2026-11-30-freeze-v4-dbc1e3e",
+      "recorded_at": "2026-11-30T19:51:02Z"
+    }
+  ],
   "refreezes": [
     {
       "sequence": 1,
