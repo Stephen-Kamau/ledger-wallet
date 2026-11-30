@@ -237,3 +237,130 @@ func TestAdapter_InsertTransferReplaysOnIdempotencyViolation(t *testing.T) {
 		t.Fatalf("engine replay after the backstop fired: %+v %v", again, err)
 	}
 }
+
+// TestAdapter_StaleLegacyAnswerDoesNotSurviveTheMigration is the complement of
+// TestAdapter_WithoutStatusColumnRefusesFreezeAndReadsAsActive. That test binds what
+// a pre-0005 schema does; this one binds that the pre-0005 answer is not KEPT once
+// the schema stops being pre-0005.
+//
+// The route in is a process that served traffic against a pre-0005 database while
+// another applied migration 0005: the first handle has already answered "no status
+// column" for every read, and if that answer is remembered it keeps selecting the
+// legacy reader, whose literal empty-string status core defines as active. A frozen
+// account would then be debited by the one process that had been running longest.
+func TestAdapter_StaleLegacyAnswerDoesNotSurviveTheMigration(t *testing.T) {
+	ctx := context.Background()
+	l, store := openFreezeStore(t, false) // pre-0005
+	sys := freezeAccount(t, l, "sys", true)
+	a := freezeAccount(t, l, "alice", false)
+	// Every call so far has asked this handle the schema question and been told
+	// "no status column", which was true at the time.
+	if _, err := l.Transfer(ctx, core.TransferCmd{
+		Authorizer: "sys", From: sys.ID, To: a.ID,
+		Amount: 500, Currency: "USD", IdempotencyKey: "fund",
+	}); err != nil {
+		t.Fatalf("fund on the pre-0005 schema: %v", err)
+	}
+
+	// Another process migrates and freezes. This handle is not told.
+	if _, err := store.DB().ExecContext(ctx, addStatusColumn); err != nil {
+		t.Fatalf("apply the 0005 column: %v", err)
+	}
+	if _, err := store.DB().ExecContext(ctx,
+		`UPDATE accounts SET status = 'frozen' WHERE id = ?`, string(a.ID)); err != nil {
+		t.Fatalf("freeze from outside this handle: %v", err)
+	}
+
+	b := freezeAccount(t, l, "alice", false)
+	if _, err := l.Transfer(ctx, core.TransferCmd{
+		Authorizer: "alice", From: a.ID, To: b.ID,
+		Amount: 10, Currency: "USD", IdempotencyKey: "after-migration",
+	}); !errors.Is(err, core.ErrAccountFrozen) {
+		t.Fatalf("a frozen account was debited through a handle that had cached the pre-0005 answer: want ErrAccountFrozen, got %v", err)
+	}
+	var postings int
+	if err := store.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM postings WHERE account_id = ?`, string(a.ID)).Scan(&postings); err != nil {
+		t.Fatalf("count postings: %v", err)
+	}
+	if postings != 1 { // the funding credit, nothing else
+		t.Fatalf("the refused transfer wrote %d extra postings", postings-1)
+	}
+
+	// The read paths and the freeze capability are no longer stuck in the legacy
+	// shape either.
+	got, err := l.GetAccount(ctx, a.ID)
+	if err != nil || !got.Frozen() {
+		t.Fatalf("GetAccount after the migration: %+v %v, want the account to read as frozen", got, err)
+	}
+	if err := l.FreezeAccount(ctx, b.ID); err != nil {
+		t.Fatalf("FreezeAccount after the migration: %v, want it to work now the column exists", err)
+	}
+}
+
+// shadowPragmaTableInfo makes the adapter's schema probe fail on an otherwise
+// healthy connection. A real table of that name shadows the table-valued function
+// the probe calls, so the probe query errors with "'pragma_table_info' is not a
+// function" while every ordinary query on the database still works - which is the
+// shape of a transient probe failure, isolated to the one statement under test.
+const shadowPragmaTableInfo = `CREATE TABLE pragma_table_info (unused TEXT)`
+
+// TestAdapter_UnreadableSchemaRefusesRatherThanAssumingLegacy is the other half of
+// the fail-closed property: "this database has no status column" and "I could not
+// find out" are different answers, and only the first may take the legacy reader.
+//
+// The probe fails on a handle that has not yet cached a conclusive answer - a fresh
+// process, which is exactly when the question is asked. Treating that as "legacy"
+// selects a reader that reports every account as active, so the frozen account below
+// would be debited on the strength of a failed query.
+func TestAdapter_UnreadableSchemaRefusesRatherThanAssumingLegacy(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "probe.db")
+	store, err := sqlite.Open(ctx, path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, err := store.DB().ExecContext(ctx, addStatusColumn); err != nil {
+		t.Fatalf("apply the 0005 column: %v", err)
+	}
+	l := core.New(store)
+	sys := freezeAccount(t, l, "sys", true)
+	a := freezeAccount(t, l, "alice", false)
+	b := freezeAccount(t, l, "alice", false)
+	if _, err := l.Transfer(ctx, core.TransferCmd{
+		Authorizer: "sys", From: sys.ID, To: a.ID,
+		Amount: 500, Currency: "USD", IdempotencyKey: "fund",
+	}); err != nil {
+		t.Fatalf("fund: %v", err)
+	}
+	if err := l.FreezeAccount(ctx, a.ID); err != nil {
+		t.Fatalf("freeze: %v", err)
+	}
+	if _, err := store.DB().ExecContext(ctx, shadowPragmaTableInfo); err != nil {
+		t.Fatalf("shadow the pragma function: %v", err)
+	}
+
+	// A fresh handle on the same file: no cached answer, and the probe is now broken.
+	cold, err := sqlite.OpenRaw(ctx, path)
+	if err != nil {
+		t.Fatalf("open the cold handle: %v", err)
+	}
+	t.Cleanup(func() { _ = cold.Close() })
+	if _, err := core.New(cold).Transfer(ctx, core.TransferCmd{
+		Authorizer: "alice", From: a.ID, To: b.ID,
+		Amount: 10, Currency: "USD", IdempotencyKey: "probe-down",
+	}); err == nil {
+		t.Fatal("a transfer out of a frozen account succeeded while the schema probe was failing")
+	} else if errors.Is(err, core.ErrAccountNotFound) {
+		t.Fatalf("the refusal must not be a misreport of the account: %v", err)
+	}
+	var postings int
+	if err := store.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM postings WHERE account_id = ?`, string(a.ID)).Scan(&postings); err != nil {
+		t.Fatalf("count postings: %v", err)
+	}
+	if postings != 1 { // the funding credit, nothing else
+		t.Fatalf("the refused transfer wrote %d extra postings", postings-1)
+	}
+}

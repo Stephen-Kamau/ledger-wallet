@@ -290,3 +290,87 @@ func TestFreeze_StoreWithoutStatusCapabilityRefuses(t *testing.T) {
 		t.Fatalf("a refused freeze must leave the account active: %+v %v", got, err)
 	}
 }
+
+// --- the C-3 replay backstop's complement ----------------------------------------
+
+// replayBackstopStore forces the C-3 backstop open on every Transfer: the fast-path
+// lookup always misses, and InsertTransfer always reports the key as already taken
+// by `existing`. That is the disagreement between the engine's replay lookup and the
+// storage constraint that the write lock makes unreachable from the public surface,
+// so it is the only way to drive the backstop branch from core.
+//
+// internal/sqlite's TestAdapter_InsertTransferReplaysOnIdempotencyViolation binds
+// that the backstop FIRES. This rig binds the other half - that it fires only when
+// the parameters actually match - which a test of the firing case cannot reach, and
+// which mutating the firing case away would not have revealed.
+type replayBackstopStore struct {
+	Store
+	existing Transfer
+}
+
+func (s replayBackstopStore) InTx(ctx context.Context, fn func(tx Tx) error) error {
+	return s.Store.InTx(ctx, func(tx Tx) error {
+		return fn(replayBackstopTx{Tx: tx, existing: s.existing})
+	})
+}
+
+type replayBackstopTx struct {
+	Tx
+	existing Transfer
+}
+
+func (t replayBackstopTx) FindTransferByKey(PrincipalID, string) (Transfer, bool, error) {
+	return Transfer{}, false, nil
+}
+
+func (t replayBackstopTx) InsertTransfer(Transfer) error {
+	return &ReplayedTransferError{Existing: t.existing}
+}
+
+// TestReplayBackstop_AppliesTheSameParameterRule_AsTheFastPath - R4 has one rule, so
+// both replay paths must apply it. A key reused with different financial parameters
+// is a conflict (409); only an identical retry is a replay (200 carrying the
+// original). A backstop that skipped the parameter check would hand a caller a
+// SUCCESS carrying a transfer they did not ask for.
+func TestReplayBackstop_AppliesTheSameParameterRule_AsTheFastPath(t *testing.T) {
+	r := newFreezeRig(t)
+	original, err := r.l.Transfer(r.ctx, TransferCmd{
+		Authorizer: "alice", From: r.a.ID, To: r.b.ID,
+		Amount: 10, Currency: "USD", IdempotencyKey: "backstop-key",
+	})
+	if err != nil {
+		t.Fatalf("the original transfer: %v", err)
+	}
+	c, err := r.l.CreateAccount(r.ctx, CreateAccountCmd{Owner: "alice", Currency: "USD"})
+	if err != nil {
+		t.Fatalf("create the third account: %v", err)
+	}
+	backstop := New(replayBackstopStore{Store: statusFakeStore{r.s}, existing: original.Transfer})
+
+	// Identical parameters: still a replay of the original, unchanged behaviour.
+	same, err := backstop.Transfer(r.ctx, TransferCmd{
+		Authorizer: "alice", From: r.a.ID, To: r.b.ID,
+		Amount: 10, Currency: "USD", IdempotencyKey: "backstop-key",
+	})
+	if err != nil || !same.Replayed || same.Transfer.ID != original.Transfer.ID {
+		t.Fatalf("an identical retry must replay the original: %+v %v", same, err)
+	}
+
+	// Each differing parameter is a conflict, not a success carrying someone else's
+	// transfer.
+	for _, tc := range []struct {
+		name string
+		cmd  TransferCmd
+	}{
+		{"amount", TransferCmd{Authorizer: "alice", From: r.a.ID, To: r.b.ID, Amount: 99, Currency: "USD", IdempotencyKey: "backstop-key"}},
+		{"destination", TransferCmd{Authorizer: "alice", From: r.a.ID, To: c.ID, Amount: 10, Currency: "USD", IdempotencyKey: "backstop-key"}},
+		{"source", TransferCmd{Authorizer: "alice", From: r.b.ID, To: r.a.ID, Amount: 10, Currency: "USD", IdempotencyKey: "backstop-key"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := backstop.Transfer(r.ctx, tc.cmd)
+			if !errors.Is(err, ErrIdempotencyConflict) {
+				t.Fatalf("a key reused with a different %s returned %+v %v, want ErrIdempotencyConflict", tc.name, got, err)
+			}
+		})
+	}
+}

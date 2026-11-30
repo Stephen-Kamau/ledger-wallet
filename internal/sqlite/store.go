@@ -20,7 +20,13 @@ const rfc3339 = time.RFC3339Nano
 // so FindTransferByKey + Balance + InsertTransfer are atomic with respect to every
 // other writer.
 func (s *Store) InTx(ctx context.Context, fn func(tx core.Tx) error) error {
-	hasStatus := accountStatusColumn(ctx, s.db)
+	// Resolved BEFORE the transaction opens, and a failure to resolve it stops the
+	// transaction happening at all: the freeze check inside depends on this answer,
+	// so a transaction begun without it is a transaction whose guard is guessing.
+	hasStatus, err := accountStatusColumn(ctx, s.db)
+	if err != nil {
+		return err
+	}
 	sqlTx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin immediate: %w", err)
@@ -37,13 +43,21 @@ func (s *Store) InTx(ctx context.Context, fn func(tx core.Tx) error) error {
 
 // GetAccount reads an account outside a write transaction (read-only path).
 func (s *Store) GetAccount(ctx context.Context, id core.AccountID) (core.Account, error) {
-	return scanAccount(s.db.QueryRowContext(ctx, selectAccountSQL(accountStatusColumn(ctx, s.db)), string(id)))
+	hasStatus, err := accountStatusColumn(ctx, s.db)
+	if err != nil {
+		return core.Account{}, err
+	}
+	return scanAccount(s.db.QueryRowContext(ctx, selectAccountSQL(hasStatus), string(id)))
 }
 
 // AccountsByOwner returns every account owned by a principal (R20, D-C1), ordered
 // by creation for a stable view.
 func (s *Store) AccountsByOwner(ctx context.Context, owner core.PrincipalID) ([]core.Account, error) {
-	rows, err := s.db.QueryContext(ctx, accountsByOwnerSQL(accountStatusColumn(ctx, s.db)), string(owner))
+	hasStatus, serr := accountStatusColumn(ctx, s.db)
+	if serr != nil {
+		return nil, serr
+	}
+	rows, err := s.db.QueryContext(ctx, accountsByOwnerSQL(hasStatus), string(owner))
 	if err != nil {
 		return nil, fmt.Errorf("accounts by owner: %w", err)
 	}
@@ -252,9 +266,20 @@ func balance(ctx context.Context, q querier, id core.AccountID) (core.Amount, er
 
 // --- account status: the freeze column ------------------------------------------
 
-// accountStatusKnown caches the per-*sql.DB answer to "does accounts carry the
-// status column?", so the check costs one map read per account query rather than a
+// accountStatusPresent records the per-*sql.DB handles that have been SEEN to carry
+// accounts.status, so the check costs one map read per account query rather than a
 // PRAGMA round trip on the hot read path.
+//
+// Only the POSITIVE answer is remembered, and the asymmetry is the whole point. The
+// column's presence is monotonic - the schema only ever gains it, migration 0005 is
+// additive and nothing drops it - so "present" stays true for the life of the handle
+// and is safe to cache. "Absent" is not monotonic: a process serving a pre-0005
+// database while another applies 0005 holds an answer that has since become wrong,
+// and caching it would keep that process selecting the legacy reader, whose literal
+// empty-string status core defines as active. The longest-running process would then
+// be the one that debits frozen accounts. The cost of re-asking is a PRAGMA per
+// account query on a pre-0005 database only - the migrated case, which is every
+// normal one, caches on its first call and never probes again.
 //
 // The adapter does NOT create the column. migrations/ is the single schema source
 // for the running server, and the adapter's embeddedSchema is the standalone one for
@@ -262,29 +287,45 @@ func balance(ctx context.Context, q querier, id core.AccountID) (core.Amount, er
 // tried and is the wrong answer: it makes an adapter-touched database diverge from a
 // freshly migrated one, which tests/migrations_test.go TestR16_BootstrapParity
 // detects immediately. Detect, never create.
-var accountStatusKnown sync.Map // *sql.DB -> bool
+var accountStatusPresent sync.Map // *sql.DB -> struct{}
 
-// accountStatusColumn reports whether accounts carries the status column.
+// accountStatusColumn reports whether accounts carries the status column, and FAILS
+// CLOSED on not knowing.
 //
-// Only a CONCLUSIVE answer is cached: if the accounts table does not exist yet - the
-// server opens the database with OpenRaw and migrates it afterwards - the question
-// has no answer, so nothing is remembered and the next call asks again. A cached
-// "absent" from that window would outlive the migration that fixes it.
-func accountStatusColumn(ctx context.Context, db *sql.DB) bool {
-	if v, ok := accountStatusKnown.Load(db); ok {
-		return v.(bool)
+// There are three answers, not two, and the defect this shape forecloses was
+// collapsing the third into the second:
+//
+//   - present: use the status reader, and remember it (see accountStatusPresent).
+//   - absent, conclusively: the accounts table is there and has no status column, so
+//     the legacy reader is correct for it. Never remembered.
+//   - UNKNOWN: the probe itself failed, or the accounts table does not exist yet (the
+//     server opens with OpenRaw and migrates afterwards, so columns == 0 is "ask me
+//     later", not "no such column"). An error is returned and every caller aborts.
+//     Selecting the legacy reader here would report a frozen account as active on the
+//     strength of a query that did not run.
+func accountStatusColumn(ctx context.Context, db *sql.DB) (bool, error) {
+	if _, ok := accountStatusPresent.Load(db); ok {
+		return true, nil
 	}
 	var columns, statusColumns int
 	if err := db.QueryRowContext(ctx, countAccountStatusColumn).Scan(&columns, &statusColumns); err != nil {
-		return false
+		return false, fmt.Errorf("account status column probe: %w", err)
 	}
 	if columns == 0 {
-		return false // no accounts table yet: not an answer, so not cached
+		return false, errAccountsTableMissing
 	}
-	present := statusColumns > 0
-	accountStatusKnown.Store(db, present)
-	return present
+	if statusColumns == 0 {
+		return false, nil // conclusive, and not cached: 0005 may still be applied
+	}
+	accountStatusPresent.Store(db, struct{}{})
+	return true, nil
 }
+
+// errAccountsTableMissing is the UNKNOWN answer for a database whose accounts table
+// has not been created yet. It is an error rather than "legacy" because the question
+// has no answer at all in that window - and every money path that could act on a
+// wrong answer is refused until it does.
+var errAccountsTableMissing = errors.New("accounts table does not exist yet")
 
 // selectAccountSQL picks the account read for the schema actually in front of us.
 func selectAccountSQL(hasStatus bool) string {

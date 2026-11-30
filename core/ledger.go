@@ -208,10 +208,11 @@ func (l *ledger) Transfer(ctx context.Context, cmd TransferCmd) (TransferResult,
 			return ferr
 		}
 		if ok { // R4: replay, no second post
-			if !sameParams(prior, cmd) {
-				return ErrIdempotencyConflict
+			r, rerr := replayOutcome(prior, cmd)
+			if rerr != nil {
+				return rerr
 			}
-			result = TransferResult{Transfer: prior, Replayed: true}
+			result = r
 			return nil
 		}
 
@@ -234,9 +235,17 @@ func (l *ledger) Transfer(ctx context.Context, cmd TransferCmd) (TransferResult,
 			// hands it over, and a retry gets the ORIGINAL transfer instead of a 500.
 			// Nothing is posted twice: the transfer INSERT is what failed, so no
 			// posting row was reached.
+			// The parameter check is replayOutcome's, not a second copy of it: a
+			// key reused with DIFFERENT parameters is a conflict however the
+			// collision was discovered. The backstop that skipped it returned a
+			// success carrying a transfer the caller never asked for.
 			var replayed *ReplayedTransferError
 			if errors.As(ierr, &replayed) {
-				result = TransferResult{Transfer: replayed.Existing, Replayed: true}
+				r, rerr := replayOutcome(replayed.Existing, cmd)
+				if rerr != nil {
+					return rerr
+				}
+				result = r
 				return nil
 			}
 			return ierr
@@ -248,6 +257,18 @@ func (l *ledger) Transfer(ctx context.Context, cmd TransferCmd) (TransferResult,
 		return TransferResult{}, err
 	}
 	return result, nil
+}
+
+// replayOutcome is R4's ONE rule for a command whose idempotency key is already
+// taken: an identical retry replays the original, and a key reused with different
+// financial parameters is a conflict. Both discovery routes go through it - the
+// fast-path FindTransferByKey lookup and the C-3 storage backstop - because the rule
+// belongs to the key, not to the layer that happened to notice the collision.
+func replayOutcome(prior Transfer, cmd TransferCmd) (TransferResult, error) {
+	if !sameParams(prior, cmd) {
+		return TransferResult{}, ErrIdempotencyConflict
+	}
+	return TransferResult{Transfer: prior, Replayed: true}, nil
 }
 
 // materialise builds the Transfer record and its balanced postings from a command
