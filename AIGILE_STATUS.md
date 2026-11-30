@@ -87,6 +87,11 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 **Planning started:** 2026-11-30T10:45:13Z
 ## Active streams
 
+**Stream A status:** in-progress
+**Stream A files:** `core/freeze_test.go`, `internal/sqlite/freeze_test.go` - mid-burst addition. The plan gave Stream A four source files and no test file, so an architect stream had nowhere to put its own unit tests; Go cannot put a test in a non-test file and `tests/` is Stream B's. The two properties with no equivalent anywhere - the reversal chokepoint and the C-3 adapter path - exist only as overlay tests outside the tree until these land.
+**Stream B status:** done
+**Stream C status:** done
+
 **Stream C files:** `api/errors.go` - mid-burst addition. The plan's Stream C scope missed the file holding `coreErrorMap`, and the 409 mapping it asks for cannot be written anywhere else. Dakari reported it rather than writing outside his claim, and the coordinator assigned it to Stream C: it is API error mapping, which is what Stream C owns.
 
 None.
