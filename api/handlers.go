@@ -103,7 +103,7 @@ func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) {
 		AccountID: string(id),
 		Amount:    int64(amount),
 		Currency:  string(acc.Currency),
-		Status:    string(acc.Status),
+		Status:    string(acc.Status.Normalised()), // see toAccountResp: never the raw "" for an active account
 	})
 }
 
@@ -290,24 +290,34 @@ func (h *Handler) freezerOrUnsupported(w http.ResponseWriter, r *http.Request) (
 }
 
 // freezeAccount: POST /accounts/{id}/freeze → AccountFreezer.FreezeAccount.
-// Owner-or-admin (same gate as the D-D1 read rule, reused via isAllowedReader): a
-// non-owner, non-admin principal gets the same account_not_found 404 a read
-// would, so the mutating endpoint does not leak existence any more readily than
-// a read does. Freezing an already-frozen account is a success (core's
-// FreezeAccount is idempotent), not an error. FreezeAccount returns error alone,
-// so the updated account is re-read via GetAccount to build the response body -
-// the honest way, not a guessed return shape.
+// ADMIN ONLY (Zola's build-v4 Critical: owner-or-admin via isAllowedReader let an
+// account's own owner freeze and unfreeze it, defeating the control core/ledger.go
+// documents as an operator action the owner must not have - "an owner who could
+// unfreeze their own account would make the control worthless"). The owner has no
+// special standing here at all: an unauthorized owner and an unauthorized stranger
+// get the identical 403 forbidden_admin_required, never a 404 - this is the
+// mutation-endpoint idiom (Transfer/PlaceHold/ReleaseHold: 403 for a real account
+// the caller may not touch, 404 only for a genuinely unknown one), the same idiom
+// createAccount's allow_negative admin gate already uses, not the D-D1 read-side
+// idiom (404 for everything a non-owner touches) - that idiom exists to hide an
+// owned account's existence from a non-owner on a READ, which does not apply to an
+// admin-privilege question. The account is still fetched first so an unknown id
+// 404s before the admin gate runs, for every caller including an admin - unchanged
+// from before. Freezing an already-frozen account is a success (core's
+// FreezeAccount is idempotent), not an error. FreezeAccount returns error alone, so
+// the updated account is re-read via GetAccount to build the response body - the
+// honest way, not a guessed return shape.
 func (h *Handler) freezeAccount(w http.ResponseWriter, r *http.Request) {
 	principal := principalFrom(r.Context())
 	id := core.AccountID(r.PathValue("id"))
 
-	acc, err := h.ledger.GetAccount(r.Context(), id)
-	if err != nil {
+	if _, err := h.ledger.GetAccount(r.Context(), id); err != nil {
 		writeCoreErr(w, r, err)
 		return
 	}
-	if !h.isAllowedReader(principal, acc.Owner) {
-		writeErr(w, r, http.StatusNotFound, "account_not_found", "account not found")
+	if !h.admins[principal] {
+		writeErr(w, r, http.StatusForbidden, "forbidden_admin_required",
+			"account freeze is an admin-only action")
 		return
 	}
 
@@ -329,20 +339,21 @@ func (h *Handler) freezeAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 // unfreezeAccount: DELETE /accounts/{id}/freeze → AccountFreezer.UnfreezeAccount.
-// Same owner-or-admin gate, same capability assertion, and same re-read-after-
-// write pattern as freezeAccount. Unfreezing an already-active account is a
-// success, not an error.
+// Same admin-only gate, same capability assertion, and same re-read-after-write
+// pattern as freezeAccount - including for the owner, which is the whole point:
+// the owner cannot undo an admin's freeze any more than they could apply one.
+// Unfreezing an already-active account is a success, not an error.
 func (h *Handler) unfreezeAccount(w http.ResponseWriter, r *http.Request) {
 	principal := principalFrom(r.Context())
 	id := core.AccountID(r.PathValue("id"))
 
-	acc, err := h.ledger.GetAccount(r.Context(), id)
-	if err != nil {
+	if _, err := h.ledger.GetAccount(r.Context(), id); err != nil {
 		writeCoreErr(w, r, err)
 		return
 	}
-	if !h.isAllowedReader(principal, acc.Owner) {
-		writeErr(w, r, http.StatusNotFound, "account_not_found", "account not found")
+	if !h.admins[principal] {
+		writeErr(w, r, http.StatusForbidden, "forbidden_admin_required",
+			"account unfreeze is an admin-only action")
 		return
 	}
 

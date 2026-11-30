@@ -177,8 +177,13 @@ func toAccountResp(a core.Account) accountResp {
 		Owner:         string(a.Owner),
 		Currency:      string(a.Currency),
 		AllowNegative: a.AllowNegative,
-		Status:        string(a.Status),
-		CreatedAt:     a.CreatedAt.UTC().Format(time.RFC3339),
+		// Normalised, not the raw stored value: core deliberately keeps the raw
+		// value on Account.Status "so an operator can see what is there"
+		// (core/account.go), including the pre-freeze zero value "". The wire
+		// contract needs a stable canonical string instead - a client should
+		// never see an empty status on an account that is, in fact, active.
+		Status:    string(a.Status.Normalised()),
+		CreatedAt: a.CreatedAt.UTC().Format(time.RFC3339),
 	}
 }
 

@@ -41,6 +41,16 @@ check "alice readable" 200 "$code"
 check "status on SINGLE read is active" "active" "$SR"
 req GET /accounts alice >/dev/null; STATUS=$(python3 -c "import json,sys;d=json.load(open('/tmp/e2e.body'));print(next((a['status'] for a in d['accounts'] if a['id']=='$ALICE'),None))" 2>/dev/null)
 check "alice status in LIST is active" "active" "$STATUS"
+# F1 (Critical, Zola): the owner must NOT be able to freeze or unfreeze their own
+# account - a control the controlled party can lift is no control. The first version of
+# this harness called freeze only as the admin, which is why it passed while the hole
+# was open. The negative case is the assertion that matters.
+code=$(req POST "/accounts/$ALICE/freeze" alice)
+check "OWNER cannot freeze her own account" 403 "$code"
+code=$(req DELETE "/accounts/$ALICE/freeze" alice)
+check "OWNER cannot unfreeze her own account" 403 "$code"
+code=$(req POST "/accounts/$ALICE/freeze" bob)
+check "STRANGER cannot freeze another account" 403 "$code"
 code=$(req POST "/accounts/$ALICE/freeze" bank)
 check "freeze alice (admin)" 200 "$code"
 code=$(req GET "/accounts/$ALICE" alice); SR=$(python3 -c "import json;print(json.load(open('/tmp/e2e.body')).get('status'))" 2>/dev/null)
