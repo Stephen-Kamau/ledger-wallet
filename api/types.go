@@ -32,11 +32,16 @@ type accountsResp struct {
 	Accounts []accountResp `json:"accounts"`
 }
 
-// balanceResp is the GET /accounts/{id} body. amount is minor units (§1.2).
+// balanceResp is the GET /accounts/{id} body, and also GET /accounts/{id}/available's
+// (§1.2). amount is minor units. Status is populated on the single-account read
+// (getBalance already has the account in hand for the D-D1 check); getAvailable
+// leaves it unset ("") - the plan asked for status on the single read and the
+// list, not on /available, so this is additive there without being wired there.
 type balanceResp struct {
 	AccountID string `json:"account_id"`
 	Amount    int64  `json:"amount"`
 	Currency  string `json:"currency"`
+	Status    string `json:"status,omitempty"`
 }
 
 // transferReq is the POST /transfers body. The idempotency key is a header, not a

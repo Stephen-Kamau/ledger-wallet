@@ -103,6 +103,7 @@ func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) {
 		AccountID: string(id),
 		Amount:    int64(amount),
 		Currency:  string(acc.Currency),
+		Status:    string(acc.Status),
 	})
 }
 
