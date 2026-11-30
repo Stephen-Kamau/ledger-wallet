@@ -256,3 +256,145 @@ return `''`→active, writes refuse. No action needed. (Recorded here so the
 delivered before this ships, or explicitly deferred with the Orchestrator's
 sign-off given F1 is exactly the class of defect a real e2e would have caught.
 F3 is a one-line comment, take it or leave it.
+
+---
+
+## Round 2 — 2026-11-30, re-review of the delta
+
+**Delta reviewed:** `8331f40`, `dc5b781` (fix commits) against my Round-1 head
+`93a8553`. My own Round-1 review landed as `fb5f040`.
+
+**Branch note:** Round 1 was committed on a detached HEAD in this clone, so
+`dev` here never moved and the coordinator could not find it without being
+given the commit by name. This round is on a named branch, `review-delta`,
+fetched from the coordinator's integrated `dev`, per their instruction.
+
+### F1 — re-verified fixed, not taken on the fixer's word
+
+**What changed:** `api/handlers.go` — both `freezeAccount` and `unfreezeAccount`
+now gate on `h.admins[principal]` alone, after the existing `GetAccount` lookup
+(so an unknown account id still 404s before the admin gate runs, for every
+caller including an admin — unchanged from before, and unchanged by this fix).
+Non-admin callers, owner and stranger alike, get `403 forbidden_admin_required`.
+
+**Independent verification, not a read of the diff:**
+
+1. I reverted the gate in my working tree (`api/handlers.go`, freeze path only)
+   back to the Round-1 `isAllowedReader` check and reran
+   `go test ./api/... -run TestFreeze -v`. `TestFreeze_Owner_403` and
+   `TestFreeze_Stranger_403` both failed against the reverted code, exactly as
+   the new test file claims ("written red"). Reverted back; `git status
+   --short` is clean in this clone.
+2. I ran `scripts/e2e-freeze.sh` myself, for real, against a live `ledgerd` on
+   a freshly migrated SQLite database (`go build ./cmd/ledgerd`, migrations
+   applied automatically by `cmd/ledgerd.New` on boot, no manual schema step
+   needed). All 22 `check` lines printed `PASS`, exit 0, including the three
+   negative cases: owner cannot freeze her own account (403), owner cannot
+   unfreeze (403), stranger cannot freeze another's account (403), and an
+   admin still can (200), with the account staying readable and provably
+   unchanged across each refused call.
+3. Full suite: `go build ./...`, `go vet ./...`, `go test ./... -race -short
+   -count=1` — all green.
+
+**F1 is discharged.** The regression test and the live e2e both independently
+reproduce the original hole against the pre-fix code and both confirm it is
+closed.
+
+### The 403-vs-404 design choice — judged, not deferred
+
+Dakari's reasoning: freeze/unfreeze is an admin-privilege question, not an
+ownership one, so a non-admin owner and a non-admin stranger should get the
+identical answer (403 `forbidden_admin_required`), matching the existing
+mutation-endpoint idiom (`ErrUnauthorized` → 403, used by `Transfer`,
+`PlaceHold`, `ReleaseHold` for a real account the caller may not touch) rather
+than the D-D1 read-side idiom (404 for everything a non-owner touches, used by
+`getBalance`, `getAvailable`, `getStatement` to avoid confirming an owned
+account's existence to a non-owner on a *read*).
+
+**I agree with this choice.** D-D1's reasoning is specifically about hiding
+account existence from someone probing on the read path; it has no purchase
+here, because the question freeze is gating is "are you an admin", which is
+identical for a stranger and for the account's own owner — there is no
+owner/non-owner distinction left to leak once ownership stops being the gate.
+The 403 does confirm to a non-admin caller that the named account id exists
+(where a 404 would not), but every other mutation endpoint in this API
+already makes that same trade-off (`Transfer`, `PlaceHold`, `ReleaseHold` all
+403 rather than 404 a real account the caller may not act on), account ids
+are opaque server-minted tokens rather than guessable sequence numbers, and
+the unknown-id case still 404s before the admin check ever runs — confirmed
+by `TestFreeze_UnknownAccount_404`/`TestUnfreeze_UnknownAccount_404` and by
+the live e2e. I see no reason to disagree with the Orchestrator's acceptance.
+
+### F2 — re-verified delivered
+
+`scripts/e2e-freeze.sh`, 22 assertions (`grep -c 'check "' scripts/e2e-freeze.sh`
+→ 22), run against a real `ledgerd -admins=bank` process on a fresh, auto-
+migrated database — not fakes, not the adapter in isolation. I ran it myself
+(see above) rather than trusting the commit message's count or pass claim.
+Confirmed it covers exactly the three negative cases my Round-1 F2 said were
+missing (owner-freeze, owner-unfreeze, stranger-freeze, all expecting 403),
+plus the full freeze/unfreeze/transfer/hold/C-3-replay happy path, status on
+both the single-account read and the list, and that a frozen account stays
+readable throughout.
+
+**F2 is discharged.**
+
+### New finding in the delta — the incidental Status-rendering fix
+
+**Checked:** whether `toAccountResp`/`balanceResp` now calling
+`Status.Normalised()` is the complete fix, per the coordinator's question —
+is there any other render path still emitting the raw (possibly empty)
+`Account.Status`, and does `omitempty` hide anything that matters on a
+pre-0005 database.
+
+**Finding: none — verified complete, not just re-read.**
+
+- `grep -rn "\.Status\b" api/*.go` (excluding tests) shows exactly two render
+  sites, `api/types.go:185` (`toAccountResp`, feeds both `accountResp` — used
+  by `GET /accounts` and the list — and the freeze/unfreeze response bodies,
+  which reuse `toAccountResp`) and `api/handlers.go:106` (`getBalance`'s
+  `balanceResp`). Both call `.Normalised()`. There is no third site.
+- `getAvailable`'s `balanceResp` leaves `Status` at its Go zero value (`""`)
+  and the field carries `json:"status,omitempty"`, so it is omitted from the
+  response entirely — per the plan, status was asked for on the single-
+  account read and the list, not on `/available`, so this is deliberate, not
+  an oversight, and I confirmed by reading `getAvailable` directly that it
+  never sets the field.
+- `accountResp.Status` (used by `toAccountResp`, i.e. the account-create
+  response, `GET /accounts/{id}` is NOT this one — that's `balanceResp` — the
+  list, and the freeze/unfreeze response) has **no** `omitempty`, so it always
+  renders. Since `Normalised()` is a total function from any `AccountStatus`
+  (including the zero value) onto exactly `"active"` or `"frozen"`, this
+  field can never be empty regardless of whether the underlying database has
+  migration 0005 applied — a pre-0005 database's adapter returns the
+  zero-value status for every account (confirmed in Round 1, F4), and
+  `Normalised("")` is `"active"`, so the wire contract is never affected by
+  which schema version is under it.
+
+No gap. I did not find a case where `omitempty` hides a status a caller
+would need to see.
+
+### F3 — I do not disagree with carrying it to probe
+
+Non-blocking per my Round-1 scoring (Low), and the coordinator's call to defer
+rather than fix now is reasonable: it is a cache-invalidation assumption that
+only matters under an operational scenario (migrating a live, already-serving
+process's database file out of band) this system does not currently support
+or document as supported. Worth a one-line comment at `accountStatusColumn`
+before this class of question comes up again, but not worth blocking ship on.
+
+## Updated verdict: APPROVE-WITH-CONDITIONS
+
+**Conditions:**
+
+1. None blocking for F1/F2 — both are discharged on independent verification,
+   not the fixer's word: the regression test and the live e2e both
+   reproduce-then-close the original hole, and I ran the e2e myself rather
+   than trusting its reported pass.
+2. F3 (Low, cache-invalidation assumption in `accountStatusColumn` undocumented)
+   carries to probe as agreed — not a condition of shipping this burst, but
+   should not be silently dropped there either.
+
+No new Critical/High/Medium finding in the delta. The 403-vs-admin-gate design
+choice is sound and I have stated my independent agreement with it rather than
+deferring to the Orchestrator's acceptance alone.
