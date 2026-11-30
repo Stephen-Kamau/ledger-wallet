@@ -23,6 +23,7 @@ type accountResp struct {
 	Owner         string `json:"owner"`
 	Currency      string `json:"currency"`
 	AllowNegative bool   `json:"allow_negative"`
+	Status        string `json:"status"`
 	CreatedAt     string `json:"created_at"`
 }
 
@@ -31,11 +32,16 @@ type accountsResp struct {
 	Accounts []accountResp `json:"accounts"`
 }
 
-// balanceResp is the GET /accounts/{id} body. amount is minor units (§1.2).
+// balanceResp is the GET /accounts/{id} body, and also GET /accounts/{id}/available's
+// (§1.2). amount is minor units. Status is populated on the single-account read
+// (getBalance already has the account in hand for the D-D1 check); getAvailable
+// leaves it unset ("") - the plan asked for status on the single read and the
+// list, not on /available, so this is additive there without being wired there.
 type balanceResp struct {
 	AccountID string `json:"account_id"`
 	Amount    int64  `json:"amount"`
 	Currency  string `json:"currency"`
+	Status    string `json:"status,omitempty"`
 }
 
 // transferReq is the POST /transfers body. The idempotency key is a header, not a
@@ -171,7 +177,13 @@ func toAccountResp(a core.Account) accountResp {
 		Owner:         string(a.Owner),
 		Currency:      string(a.Currency),
 		AllowNegative: a.AllowNegative,
-		CreatedAt:     a.CreatedAt.UTC().Format(time.RFC3339),
+		// Normalised, not the raw stored value: core deliberately keeps the raw
+		// value on Account.Status "so an operator can see what is there"
+		// (core/account.go), including the pre-freeze zero value "". The wire
+		// contract needs a stable canonical string instead - a client should
+		// never see an empty status on an account that is, in fact, active.
+		Status:    string(a.Status.Normalised()),
+		CreatedAt: a.CreatedAt.UTC().Format(time.RFC3339),
 	}
 }
 

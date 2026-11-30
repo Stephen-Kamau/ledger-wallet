@@ -392,12 +392,23 @@ Rationale: [verify your work](docs/standing/aigile-rules-rationale.md#verify-you
 ### Test verification economy
 
 Never invoke a bare full-suite test command. Run `/ag-test`, or `scripts/ag-test-plan`
-directly, with an explicit scope and rationale. The plan runs in one xdist call on this machine,
-capped at half the cores; `shard_count` is for the CI matrix only.
+directly, with an explicit scope and rationale. In an enrolled repo that is the install's copy,
+`$HOME/.claude/aigile-canonical/scripts/ag-test-plan`. The plan runs in one xdist call on this
+machine, capped at half the cores; `shard_count` is for canonical's own CI matrix only.
 
 This applies everywhere, including ad-hoc fix-and-verify work.
 
-Rationale: [test economy](docs/standing/aigile-rules-rationale.md#test-economy).
+**An enrolled repo takes the testing protocol from canonical, and owns everything else.**
+The protocol is the testing rules in this block: red first, the level the property lives,
+scoped runs during a burst and the full run at ship, failing tests in scope, the size
+regime, no bare full-suite call. The repo's test files, runners, fixtures, test selection
+and CI workflows are its own. `/ag-test` and `ag-test-plan` are a local convenience on a
+machine with the install. The repo's CI never checks out canonical, never holds a key,
+token or app to reach it, and never calls a canonical script; nothing in its suite needs
+the install.
+
+Rationale: [test economy](docs/standing/aigile-rules-rationale.md#test-economy);
+[test ownership](docs/standing/aigile-rules-rationale.md#test-ownership).
 
 ### A control must earn its keep
 
@@ -686,7 +697,7 @@ A pre-existing failing test may NOT be declared out of scope by a burst plan.
 it. **Never inherit the figure from the plan.**
 
 **Cite the previous burst's closing evidence; never open a burst with a full run.** Run
-`scripts/ag-test-plan receipt-status --baseline`: `BASELINE` stands as the count and names
+`ag-test-plan receipt-status --baseline` from the install: `BASELINE` stands as the count and names
 its scope and HEAD; `CURRENT_RED` lists failures that are in scope; `NO_BASELINE` means the
 burst's own `/ag-probe` measures the delta; `BASELINE_INVALID` warns, naming the broken
 record (CD-149). **A scoped green run never licenses a repo-wide

@@ -4,9 +4,9 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 
 ## Current state
 
-**Phase:** Idle
-**Active burst:** None
-**Burst base:** None
+**Phase:** Piloting
+**Active burst:** freeze-v4
+**Burst base:** dbc1e3e686d0fe4f2e9ba00d54d246df6fd33983
 
 <!-- WHY THIS CLONE'S PAIR NAMES ONLY amara (AGV-328/329).                           -->
 <!-- AIGILE_PLAN/current/bursts/ holds FOUR stores, one per operator clone, because   -->
@@ -41,9 +41,14 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 <!-- 911c6a7 is no longer reachable from HEAD. The signed manifest for it is          -->
 <!-- committed under .aigile/manifests/ and remains the record of what was claimed.   -->
 <!-- kofi hit the same thing: a claim's base SHA does not survive a rebase.           -->
-**Plan reference:** None
-**Next action:** Burst complete - reversals closed across all four streams; dev->main promotion outstanding and is the Orchestrator's call
-**Last updated:** [YYYY-MM-DD]
+**Plan reference:** AIGILE_PLAN/current/bursts/a15c56f39dba57f2570ae4a0ec95bf64c2830ac5/round_0/plan.md
+**Next action:** Steer: ship freeze-v4
+**Last updated:** 2026-11-30
+
+**Carried from the concurrent session's merge.** Burst `reversals` is SHIPPED:
+dev was promoted to main at `1a48c1a` (PR #5). That happened in another session on
+this branch while `freeze-v4` was in flight here, which is the concurrency the
+multi-user substrate exists for.
 
 <!-- Next action is the forward pointer for resume-on-/clear. Every phase  -->
 <!-- transition updates it. A new session reads this field via             -->
@@ -74,7 +79,7 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 <!-- when an in-session rescue thread may already exist. See AIGILE_RULES  -->
 <!-- ### Codex invocation for the full rule.                               -->
 
-**Burst id:** a1bd5f528ac875670d574084d0c7c8ecc5500b51
+**Burst id:** a15c56f39dba57f2570ae4a0ec95bf64c2830ac5
 
 <!-- Concurrent operators in burst `reversals`. STATUS carries ONE active burst id,   -->
 <!-- so this pointer is necessarily last-writer; the superseded ids are recorded here -->
@@ -84,7 +89,20 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 <!--   kofi   58487fc04e63b14d4067564b4902dad8da2d0238  planning started 12:46:55Z    -->
 <!--   dakari f565fc1d330f0ff8a3324a7dfa11f370f4ead547  planning started 12:46:05Z    -->
 <!--   amara  a1bd5f528ac875670d574084d0c7c8ecc5500b51  planning started 12:41:13Z    -->
+**Planning started:** 2026-11-30T10:45:13Z
 ## Active streams
+
+**Stream A status:** done
+**Stream A files:** `core/freeze_test.go`, `internal/sqlite/freeze_test.go` - mid-burst addition. The plan gave Stream A four source files and no test file, so an architect stream had nowhere to put its own unit tests; Go cannot put a test in a non-test file and `tests/` is Stream B's. The two properties with no equivalent anywhere - the reversal chokepoint and the C-3 adapter path - exist only as overlay tests outside the tree until these land.
+**Stream B status:** done
+**Stream C status:** done
+
+**Stream D executor:** runner
+**Stream D dispatch:** agent:general-purpose
+**Stream D status:** done
+**Stream D scope:** Independent review - docs/operators-review-freeze-v4.md
+
+**Stream C files:** `api/errors.go` - mid-burst addition. The plan's Stream C scope missed the file holding `coreErrorMap`, and the 409 mapping it asks for cannot be written anywhere else. Dakari reported it rather than writing outside his claim, and the coordinator assigned it to Stream C: it is API error mapping, which is what Stream C owns.
 
 None.
 

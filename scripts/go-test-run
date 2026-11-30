@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# ag-test-plan runner row for the repo-go suite (docs/standing/test-suite-registry.md
+# #144's optional fifth field).
+#
+# WHY THIS EXISTS. ag-test-plan's default repo-go invocation is `go test -race -json`
+# with no `-short`. tests/throughput_test.go's TestR19_ThroughputBaseline runs under
+# that invocation and rewrites the TRACKED tests/throughput_baseline.txt mid-run - by
+# the test's own doc comment, "a recorded baseline is not something to run on every
+# edit, so -short skips it; the full run still measures and rewrites the artifact."
+# A tracked file changing while the suite runs fails ag-test-plan's tree-consistency
+# check unconditionally ("the tree changed WHILE the suite ran"), so the DEFAULT
+# invocation can never produce a certifying receipt for this repo - not a flaky
+# result, a structural one, every time. This row passes `-short`, matching the test's
+# own documented intent for routine runs, and the full throughput measurement stays a
+# deliberate, separate act (`go test -race ./tests/... -run TestR19_ThroughputBaseline`),
+# never part of what a receipt must certify.
+#
+# ag-test-plan only tallies a repo-go/repo-bun suite from trailer lines shaped exactly
+# `<N> pass` / `<N> fail` (lib/ag_test_plan_cli.py tally_lines) - the same trailer its
+# own fallback (_go_run/_go_json_count) appends for the no-runner path. This script
+# reproduces that counting so a runner row tallies identically: a top-level Test
+# event (no "/", so a subtest is never double-counted against its parent) with
+# Action pass/fail.
+set -euo pipefail
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+rc=0
+go test -race -short -json "$@" > "$tmp" || rc=$?
+cat "$tmp"
+passed=$(jq -rs '[.[] | select(.Action=="pass" and .Test != null and (.Test | test("/") | not))] | length' "$tmp")
+failed=$(jq -rs '[.[] | select(.Action=="fail" and .Test != null and (.Test | test("/") | not))] | length' "$tmp")
+echo "${passed} pass"
+echo "${failed} fail"
+exit "$rc"

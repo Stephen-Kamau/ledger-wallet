@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -61,6 +62,38 @@ type Ledger interface {
 	Reverse(ctx context.Context, authorizer PrincipalID, entryID string, idempotencyKey string) (TransferResult, error)
 }
 
+// AccountFreezer is the freeze surface. It is a SEPARATE interface from Ledger, not
+// two more methods on it, because Ledger is implemented by test fakes in other
+// packages: widening it breaks every one of them in the same change, and a stream
+// that cannot edit those files cannot land. A consumer that wants both takes
+// FreezableLedger, which is what New returns, so this costs the caller nothing.
+type AccountFreezer interface {
+	// FreezeAccount puts an account into AccountFrozen: every money-moving operation
+	// that names it on EITHER leg is refused with ErrAccountFrozen, while every read
+	// path (GetAccount, Balance, Statement, AccountsByOwner, AvailableBalance) keeps
+	// working - a frozen account must stay inspectable, or an operator cannot see why
+	// it was frozen. Freezing an already-frozen account is a no-op SUCCESS, not an
+	// error, so a retried freeze is safe. ErrAccountNotFound for an unknown account.
+	//
+	// There is no authorizer parameter. Freezing is an OPERATOR action, not the
+	// owner's - an owner who could unfreeze their own account would make the control
+	// worthless - and core has no concept of an operator principal. Who may call this
+	// is the api layer's gate, exactly as it gates AllowNegative on CreateAccount.
+	FreezeAccount(ctx context.Context, id AccountID) error
+
+	// UnfreezeAccount returns an account to AccountActive. Unfreezing an active
+	// account is a no-op success. Same ownership note as FreezeAccount.
+	UnfreezeAccount(ctx context.Context, id AccountID) error
+}
+
+// FreezableLedger is the full engine surface: everything Ledger offers plus freeze.
+// New returns it, so existing callers that hold the result as a Ledger are unchanged
+// and a caller that needs freeze names this type instead of asserting for it.
+type FreezableLedger interface {
+	Ledger
+	AccountFreezer
+}
+
 // ledger is the concrete invariant engine over a Store. It is the only writer of
 // postings; all of R1-R8 are enforced here, in Transfer.
 type ledger struct {
@@ -70,8 +103,12 @@ type ledger struct {
 
 // New constructs the engine. This is the only wiring point; main() passes the
 // SQLite Store.
-func New(store Store) Ledger {
-	return &ledger{store: store, now: func() time.Time { return time.Now().UTC() }}
+func New(store Store) FreezableLedger {
+	// freezeGuard is applied HERE, at the one constructor, so no engine path can be
+	// written that moves money past a freeze - including paths in files this one does
+	// not know about. The explicit checks in Transfer and PlaceHold below are the
+	// cheap caller-visible refusals; the guard is the invariant (see core/store.go).
+	return &ledger{store: freezeGuard{store}, now: func() time.Time { return time.Now().UTC() }}
 }
 
 // CreateAccount is a thin single-INSERT path: the only invariant is that owner and
@@ -154,6 +191,14 @@ func (l *ledger) Transfer(ctx context.Context, cmd TransferCmd) (TransferResult,
 	if from.Owner != cmd.Authorizer { // R7 - before any write
 		return TransferResult{}, ErrUnauthorized
 	}
+	// Either leg frozen refuses the whole transfer: a freeze stops money arriving as
+	// well as leaving, because a credit to a frozen account is money the ledger would
+	// then be unable to move back out. Checked after R7 so authorisation still fails
+	// first. The authoritative check is the one the freeze guard makes under the write
+	// lock; this one is the early, typed refusal on accounts already in hand.
+	if from.Frozen() || to.Frozen() {
+		return TransferResult{}, ErrAccountFrozen
+	}
 
 	// --- transaction: serialized writer; R4 then R3 under the write lock (§5) ---
 	var result TransferResult
@@ -163,10 +208,11 @@ func (l *ledger) Transfer(ctx context.Context, cmd TransferCmd) (TransferResult,
 			return ferr
 		}
 		if ok { // R4: replay, no second post
-			if !sameParams(prior, cmd) {
-				return ErrIdempotencyConflict
+			r, rerr := replayOutcome(prior, cmd)
+			if rerr != nil {
+				return rerr
 			}
-			result = TransferResult{Transfer: prior, Replayed: true}
+			result = r
 			return nil
 		}
 
@@ -182,6 +228,26 @@ func (l *ledger) Transfer(ctx context.Context, cmd TransferCmd) (TransferResult,
 
 		t := l.materialise(cmd, entries) // builds Transfer + its Postings (seq filled by adapter)
 		if ierr := tx.InsertTransfer(t); ierr != nil {
+			// C-3 replay backstop. The FindTransferByKey replay above is the normal
+			// path and the write lock makes it atomic, so reaching here means the
+			// constraint saw something the lookup did not. The storage layer that owns
+			// the UNIQUE (owner, idempotency_key) constraint reads the row back and
+			// hands it over, and a retry gets the ORIGINAL transfer instead of a 500.
+			// Nothing is posted twice: the transfer INSERT is what failed, so no
+			// posting row was reached.
+			// The parameter check is replayOutcome's, not a second copy of it: a
+			// key reused with DIFFERENT parameters is a conflict however the
+			// collision was discovered. The backstop that skipped it returned a
+			// success carrying a transfer the caller never asked for.
+			var replayed *ReplayedTransferError
+			if errors.As(ierr, &replayed) {
+				r, rerr := replayOutcome(replayed.Existing, cmd)
+				if rerr != nil {
+					return rerr
+				}
+				result = r
+				return nil
+			}
 			return ierr
 		}
 		result = TransferResult{Transfer: t, Replayed: false}
@@ -191,6 +257,18 @@ func (l *ledger) Transfer(ctx context.Context, cmd TransferCmd) (TransferResult,
 		return TransferResult{}, err
 	}
 	return result, nil
+}
+
+// replayOutcome is R4's ONE rule for a command whose idempotency key is already
+// taken: an identical retry replays the original, and a key reused with different
+// financial parameters is a conflict. Both discovery routes go through it - the
+// fast-path FindTransferByKey lookup and the C-3 storage backstop - because the rule
+// belongs to the key, not to the layer that happened to notice the collision.
+func replayOutcome(prior Transfer, cmd TransferCmd) (TransferResult, error) {
+	if !sameParams(prior, cmd) {
+		return TransferResult{}, ErrIdempotencyConflict
+	}
+	return TransferResult{Transfer: prior, Replayed: true}, nil
 }
 
 // materialise builds the Transfer record and its balanced postings from a command
@@ -241,6 +319,9 @@ func (l *ledger) PlaceHold(ctx context.Context, cmd HoldCmd) (Hold, error) {
 	}
 	if acct.Owner != cmd.Authorizer { // R7, reused - before any write
 		return Hold{}, ErrUnauthorized
+	}
+	if acct.Frozen() { // a hold is the first half of moving money
+		return Hold{}, ErrAccountFrozen
 	}
 
 	// --- transaction: serialized writer; replay then sufficiency under the lock ---
@@ -323,4 +404,46 @@ func (l *ledger) AvailableBalance(ctx context.Context, id AccountID) (Amount, er
 		return 0, err
 	}
 	return bal - held, nil
+}
+
+// FreezeAccount and UnfreezeAccount are the two sides of one write, so they share
+// setStatus. The read, the comparison and the write all happen inside the single
+// write transaction: a concurrent freeze and unfreeze serialize rather than race,
+// and a freeze is visible to every money-moving path the moment it commits.
+func (l *ledger) FreezeAccount(ctx context.Context, id AccountID) error {
+	return l.setStatus(ctx, id, AccountFrozen)
+}
+
+// UnfreezeAccount returns the account to AccountActive.
+func (l *ledger) UnfreezeAccount(ctx context.Context, id AccountID) error {
+	return l.setStatus(ctx, id, AccountActive)
+}
+
+// setStatus writes want unless the account already carries exactly it. The no-op
+// case returns SUCCESS rather than an error: freezing an account that is already
+// frozen has achieved what the caller asked for, and a retried operator action
+// should not fail. It compares the NORMALISED stored status, so an unrecognised
+// stored value is rewritten to a canonical one rather than left in place.
+func (l *ledger) setStatus(ctx context.Context, id AccountID, want AccountStatus) error {
+	return l.store.InTx(ctx, func(tx Tx) error {
+		a, err := tx.GetAccount(id) // ErrAccountNotFound
+		if err != nil {
+			return err
+		}
+		// Already in the requested state: a no-op SUCCESS. The zero value is the
+		// second spelling of AccountActive, so it counts as active here; anything
+		// else that is not exactly `want` is REWRITTEN, which canonicalises a value
+		// core does not recognise rather than leaving it in the row.
+		if a.Status == want || (a.Status == "" && want == AccountActive) {
+			return nil
+		}
+		w, ok := tx.(AccountStatusWriter)
+		if !ok {
+			// Storage cannot persist a status, so a freeze would be a lie. Refusing
+			// is the only safe answer; silently succeeding would report an account as
+			// frozen that every money path still treats as active.
+			return ErrFreezeUnsupported
+		}
+		return w.SetAccountStatus(id, want)
+	})
 }

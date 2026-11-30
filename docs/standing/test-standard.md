@@ -14,6 +14,11 @@ which `ag-init` seeds once and never compares or overwrites. A review reads both
 AI-gile commands use the canonical install path (`$HOME/.claude/aigile-canonical/scripts/...`);
 the answers file names your own where this repo has one.
 
+This document is protocol. The tests, runners, fixtures and CI that meet it are this repo's
+own, and the AI-gile commands here are local checks: this repo's CI never checks out or calls
+canonical (the managed block's `### Test verification economy`,
+`docs/standing/aigile-rules-rationale.md#test-ownership`).
+
 ## What the suite is for
 
 In priority order:

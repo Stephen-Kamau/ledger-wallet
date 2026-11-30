@@ -3,5 +3,5 @@
 # (repo-pytest, repo-bun, repo-playwright, repo-go, ...); the 5th field overrides
 # that runner's command. The original single row triggered only on go.mod,go.sum,
 # so no real delta ever planned a suite and ag-test-plan refused outright.
-repo-go|core/,internal/,api/,cmd/,tests/,migrations/,go.mod,go.sum|.|.
+repo-go|core/,internal/,api/,cmd/,tests/,migrations/,go.mod,go.sum|.|.|scripts/go-test-run
 repo-bun|web/|web/src|web|bun run test

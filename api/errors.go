@@ -41,6 +41,8 @@ var coreErrorMap = []coreErrorRow{
 	{core.ErrUnbalanced, http.StatusUnprocessableEntity, "unbalanced"},              // 422 (R1)
 	{core.ErrCurrencyMismatch, http.StatusUnprocessableEntity, "currency_mismatch"}, // 422 (R8)
 	{core.ErrInsufficientFunds, http.StatusConflict, "insufficient_funds"},          // 409 (R3)
+	{core.ErrAccountFrozen, http.StatusConflict, "account_frozen"},                  // 409 (freeze)
+	{core.ErrFreezeUnsupported, http.StatusNotImplemented, "freeze_unsupported"},    // 501 (freeze)
 	{core.ErrUnauthorized, http.StatusForbidden, "unauthorized"},                    // 403 (R7)
 	{core.ErrAccountNotFound, http.StatusNotFound, "account_not_found"},             // 404
 	{core.ErrIdempotencyConflict, http.StatusConflict, "idempotency_conflict"},      // 409 (R4)

@@ -103,6 +103,7 @@ func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) {
 		AccountID: string(id),
 		Amount:    int64(amount),
 		Currency:  string(acc.Currency),
+		Status:    string(acc.Status.Normalised()), // see toAccountResp: never the raw "" for an active account
 	})
 }
 
@@ -266,6 +267,111 @@ func (h *Handler) releaseHold(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// freezerOrUnsupported type-asserts h.ledger to core.AccountFreezer. Freeze is
+// deliberately NOT on core.Ledger (it lives on the separate AccountFreezer
+// capability, composed into core.FreezableLedger, so adding it did not force a
+// method onto every existing core.Ledger implementation - notably api_test.go's
+// fakeLedger, which the api package does not own and must keep compiling
+// unchanged). Handler.ledger therefore stays typed as core.Ledger, and the
+// freeze/unfreeze handlers assert the capability at the call site: a Ledger that
+// is not also a FreezableLedger answers 501, the same stable code core itself
+// uses for the kindred ErrFreezeUnsupported case (a FreezableLedger whose
+// storage lacks the capability).
+func (h *Handler) freezerOrUnsupported(w http.ResponseWriter, r *http.Request) (core.AccountFreezer, bool) {
+	freezer, ok := h.ledger.(core.AccountFreezer)
+	if !ok {
+		writeErr(w, r, http.StatusNotImplemented, "freeze_unsupported",
+			"this deployment's ledger does not support account freeze")
+		return nil, false
+	}
+	return freezer, true
+}
+
+// freezeAccount: POST /accounts/{id}/freeze → AccountFreezer.FreezeAccount.
+// ADMIN ONLY (Zola's build-v4 Critical: owner-or-admin via isAllowedReader let an
+// account's own owner freeze and unfreeze it, defeating the control core/ledger.go
+// documents as an operator action the owner must not have - "an owner who could
+// unfreeze their own account would make the control worthless"). The owner has no
+// special standing here at all: an unauthorized owner and an unauthorized stranger
+// get the identical 403 forbidden_admin_required, never a 404 - this is the
+// mutation-endpoint idiom (Transfer/PlaceHold/ReleaseHold: 403 for a real account
+// the caller may not touch, 404 only for a genuinely unknown one), the same idiom
+// createAccount's allow_negative admin gate already uses, not the D-D1 read-side
+// idiom (404 for everything a non-owner touches) - that idiom exists to hide an
+// owned account's existence from a non-owner on a READ, which does not apply to an
+// admin-privilege question. The account is still fetched first so an unknown id
+// 404s before the admin gate runs, for every caller including an admin - unchanged
+// from before. Freezing an already-frozen account is a success (core's
+// FreezeAccount is idempotent), not an error. FreezeAccount returns error alone, so
+// the updated account is re-read via GetAccount to build the response body - the
+// honest way, not a guessed return shape.
+func (h *Handler) freezeAccount(w http.ResponseWriter, r *http.Request) {
+	principal := principalFrom(r.Context())
+	id := core.AccountID(r.PathValue("id"))
+
+	if _, err := h.ledger.GetAccount(r.Context(), id); err != nil {
+		writeCoreErr(w, r, err)
+		return
+	}
+	if !h.admins[principal] {
+		writeErr(w, r, http.StatusForbidden, "forbidden_admin_required",
+			"account freeze is an admin-only action")
+		return
+	}
+
+	freezer, ok := h.freezerOrUnsupported(w, r)
+	if !ok {
+		return
+	}
+	if err := freezer.FreezeAccount(r.Context(), id); err != nil {
+		writeCoreErr(w, r, err)
+		return
+	}
+
+	updated, err := h.ledger.GetAccount(r.Context(), id)
+	if err != nil {
+		writeCoreErr(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, toAccountResp(updated))
+}
+
+// unfreezeAccount: DELETE /accounts/{id}/freeze → AccountFreezer.UnfreezeAccount.
+// Same admin-only gate, same capability assertion, and same re-read-after-write
+// pattern as freezeAccount - including for the owner, which is the whole point:
+// the owner cannot undo an admin's freeze any more than they could apply one.
+// Unfreezing an already-active account is a success, not an error.
+func (h *Handler) unfreezeAccount(w http.ResponseWriter, r *http.Request) {
+	principal := principalFrom(r.Context())
+	id := core.AccountID(r.PathValue("id"))
+
+	if _, err := h.ledger.GetAccount(r.Context(), id); err != nil {
+		writeCoreErr(w, r, err)
+		return
+	}
+	if !h.admins[principal] {
+		writeErr(w, r, http.StatusForbidden, "forbidden_admin_required",
+			"account unfreeze is an admin-only action")
+		return
+	}
+
+	freezer, ok := h.freezerOrUnsupported(w, r)
+	if !ok {
+		return
+	}
+	if err := freezer.UnfreezeAccount(r.Context(), id); err != nil {
+		writeCoreErr(w, r, err)
+		return
+	}
+
+	updated, err := h.ledger.GetAccount(r.Context(), id)
+	if err != nil {
+		writeCoreErr(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, toAccountResp(updated))
 }
 
 // --- decode helpers -------------------------------------------------------------
