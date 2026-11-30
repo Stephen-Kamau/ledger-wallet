@@ -268,6 +268,100 @@ func (h *Handler) releaseHold(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// freezerOrUnsupported type-asserts h.ledger to core.AccountFreezer. Freeze is
+// deliberately NOT on core.Ledger (it lives on the separate AccountFreezer
+// capability, composed into core.FreezableLedger, so adding it did not force a
+// method onto every existing core.Ledger implementation - notably api_test.go's
+// fakeLedger, which the api package does not own and must keep compiling
+// unchanged). Handler.ledger therefore stays typed as core.Ledger, and the
+// freeze/unfreeze handlers assert the capability at the call site: a Ledger that
+// is not also a FreezableLedger answers 501, the same stable code core itself
+// uses for the kindred ErrFreezeUnsupported case (a FreezableLedger whose
+// storage lacks the capability).
+func (h *Handler) freezerOrUnsupported(w http.ResponseWriter, r *http.Request) (core.AccountFreezer, bool) {
+	freezer, ok := h.ledger.(core.AccountFreezer)
+	if !ok {
+		writeErr(w, r, http.StatusNotImplemented, "freeze_unsupported",
+			"this deployment's ledger does not support account freeze")
+		return nil, false
+	}
+	return freezer, true
+}
+
+// freezeAccount: POST /accounts/{id}/freeze → AccountFreezer.FreezeAccount.
+// Owner-or-admin (same gate as the D-D1 read rule, reused via isAllowedReader): a
+// non-owner, non-admin principal gets the same account_not_found 404 a read
+// would, so the mutating endpoint does not leak existence any more readily than
+// a read does. Freezing an already-frozen account is a success (core's
+// FreezeAccount is idempotent), not an error. FreezeAccount returns error alone,
+// so the updated account is re-read via GetAccount to build the response body -
+// the honest way, not a guessed return shape.
+func (h *Handler) freezeAccount(w http.ResponseWriter, r *http.Request) {
+	principal := principalFrom(r.Context())
+	id := core.AccountID(r.PathValue("id"))
+
+	acc, err := h.ledger.GetAccount(r.Context(), id)
+	if err != nil {
+		writeCoreErr(w, r, err)
+		return
+	}
+	if !h.isAllowedReader(principal, acc.Owner) {
+		writeErr(w, r, http.StatusNotFound, "account_not_found", "account not found")
+		return
+	}
+
+	freezer, ok := h.freezerOrUnsupported(w, r)
+	if !ok {
+		return
+	}
+	if err := freezer.FreezeAccount(r.Context(), id); err != nil {
+		writeCoreErr(w, r, err)
+		return
+	}
+
+	updated, err := h.ledger.GetAccount(r.Context(), id)
+	if err != nil {
+		writeCoreErr(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, toAccountResp(updated))
+}
+
+// unfreezeAccount: DELETE /accounts/{id}/freeze → AccountFreezer.UnfreezeAccount.
+// Same owner-or-admin gate, same capability assertion, and same re-read-after-
+// write pattern as freezeAccount. Unfreezing an already-active account is a
+// success, not an error.
+func (h *Handler) unfreezeAccount(w http.ResponseWriter, r *http.Request) {
+	principal := principalFrom(r.Context())
+	id := core.AccountID(r.PathValue("id"))
+
+	acc, err := h.ledger.GetAccount(r.Context(), id)
+	if err != nil {
+		writeCoreErr(w, r, err)
+		return
+	}
+	if !h.isAllowedReader(principal, acc.Owner) {
+		writeErr(w, r, http.StatusNotFound, "account_not_found", "account not found")
+		return
+	}
+
+	freezer, ok := h.freezerOrUnsupported(w, r)
+	if !ok {
+		return
+	}
+	if err := freezer.UnfreezeAccount(r.Context(), id); err != nil {
+		writeCoreErr(w, r, err)
+		return
+	}
+
+	updated, err := h.ledger.GetAccount(r.Context(), id)
+	if err != nil {
+		writeCoreErr(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, toAccountResp(updated))
+}
+
 // --- decode helpers -------------------------------------------------------------
 
 // maxBodyBytes bounds a request body so a malformed/huge payload cannot exhaust

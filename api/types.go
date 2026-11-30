@@ -23,6 +23,7 @@ type accountResp struct {
 	Owner         string `json:"owner"`
 	Currency      string `json:"currency"`
 	AllowNegative bool   `json:"allow_negative"`
+	Status        string `json:"status"`
 	CreatedAt     string `json:"created_at"`
 }
 
@@ -171,6 +172,7 @@ func toAccountResp(a core.Account) accountResp {
 		Owner:         string(a.Owner),
 		Currency:      string(a.Currency),
 		AllowNegative: a.AllowNegative,
+		Status:        string(a.Status),
 		CreatedAt:     a.CreatedAt.UTC().Format(time.RFC3339),
 	}
 }
