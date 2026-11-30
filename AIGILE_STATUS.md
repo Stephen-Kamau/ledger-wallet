@@ -45,6 +45,11 @@ The "where are we right now" index. Thin by design. Plan content lives in `AIGIL
 **Next action:** Steer: ship freeze-v4
 **Last updated:** 2026-11-30
 
+**Carried from the concurrent session's merge.** Burst `reversals` is SHIPPED:
+dev was promoted to main at `1a48c1a` (PR #5). That happened in another session on
+this branch while `freeze-v4` was in flight here, which is the concurrency the
+multi-user substrate exists for.
+
 <!-- Next action is the forward pointer for resume-on-/clear. Every phase  -->
 <!-- transition updates it. A new session reads this field via             -->
 <!-- `ag-status --quiet` and picks up exactly where we left off. Must  -->
